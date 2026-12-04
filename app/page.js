@@ -6,6 +6,9 @@ import { matchesMovieQuery } from "@/lib/search";
 import { randomizeMovies, sortOldestWatched } from "@/lib/catalog";
 import { findDuplicateTitle, findPotentialDuplicatePairs } from "@/lib/title-duplicates";
 import { normalizeGenreIds, matchesGenreFilter } from "@/lib/genre-groups";
+import { RATING_STEPS, formatRating } from "@/lib/ratings";
+import { PICKER_MODES, pickerPool } from "@/lib/picker";
+import { posterSrc } from "@/lib/posters";
 
 const categoryIds = ["movies", "series", "cartoons", "documentaries"];
 // These are content categories in our top navigation, not useful genre filters.
@@ -30,7 +33,13 @@ const cleanGenreLabel=(value)=>{
 };
 
 
-const statusOrder = ["watched"];
+const pickerLabels = {
+  any: ["Что угодно", "Anything"],
+  new: ["Новое для нас", "New to us"],
+  forgotten: ["Давно не смотрели", "Not seen in ages"],
+  favorites: ["Любимое", "Favourites"],
+  watchlist: ["Хочу посмотреть", "Watchlist"],
+};
 
 function Icon({ name, size = 20, filled = false }) {
   const props = {
@@ -72,25 +81,51 @@ function Icon({ name, size = 20, filled = false }) {
   return <svg {...props}>{paths[name]}</svg>;
 }
 
-function Stars({ value = 0, onChange, compact = false, label }) {
+// Half-star input: the left half of each star sets N−0.5, the right half sets N.
+// Tapping the current value again clears it.
+function Stars({ value = 0, onChange, compact = false, label, locale = "ru-RU" }) {
+  const current = Number(value) || 0;
   return (
-    <div className={`stars ${compact ? "starsCompact" : ""}`} aria-label={`${label}: ${value}/5`}>
-      {[1, 2, 3, 4, 5].map((star) => (
-        <button
-          type="button"
-          key={star}
-          className={star <= value ? "star active" : "star"}
-          onClick={(event) => {
-            event.stopPropagation();
-            onChange?.(star === value ? null : star);
-          }}
-          aria-label={`${label}: ${star}/5`}
-        >
-          ★
-        </button>
-      ))}
+    <div className={`stars ${compact ? "starsCompact" : ""}`} role="group" aria-label={`${label}: ${current ? formatRating(current, locale) : "—"}/5`}>
+      {[1, 2, 3, 4, 5].map((star) => {
+        const fill = current >= star ? "full" : current >= star - 0.5 ? "half" : "empty";
+        return (
+          <span key={star} className={`star ${fill}${fill === "empty" ? "" : " active"}`} aria-hidden={false}>
+            <span aria-hidden="true">★</span>
+            {[star - 0.5, star].map((step, index) => (
+              <button
+                type="button"
+                key={step}
+                className={index ? "starHalf starHalfRight" : "starHalf starHalfLeft"}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onChange?.(step === current ? null : step);
+                }}
+                aria-label={`${label}: ${formatRating(step, locale)}/5`}
+                aria-pressed={step === current}
+              />
+            ))}
+          </span>
+        );
+      })}
+      {!compact && <span className="starsValue" aria-hidden="true">{current ? formatRating(current, locale) : ""}</span>}
     </div>
   );
+}
+
+function RatingOptions({ locale }) {
+  return RATING_STEPS.map((value) => <option key={value} value={value}>★ {formatRating(value, locale)}</option>);
+}
+
+function PosterImage({ movie, size = "thumb", alt = "", ...props }) {
+  const full = posterSrc(movie, "full");
+  const preferred = posterSrc(movie, movie?.poster?.startsWith("/api/posters/") && !movie.hasThumb ? "full" : size);
+  return <img src={preferred} alt={alt} {...props} onError={(event) => {
+    // A missing thumbnail must never leave an empty frame.
+    if (event.currentTarget.dataset.fallback) return;
+    event.currentTarget.dataset.fallback = "1";
+    if (event.currentTarget.getAttribute("src") !== full) event.currentTarget.src = full;
+  }} />;
 }
 
 function AccessScreen({ mode, language, onLanguageChange, onUnlock, onClose }) {
@@ -169,32 +204,33 @@ function todayLocal() {
   return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, "0"), String(date.getDate()).padStart(2, "0")].join("-");
 }
 
-function MovieCard({ movie, language, labels, onOpen, view }) {
+function MovieCard({ movie, language, labels, onOpen, view, showCategory = true }) {
   const watched = movie.progress.status === "watched";
   const inWatchlist = !watched;
   const rating = movie.progress.rating;
+  const shownRating = rating ? formatRating(rating, language === "en" ? "en-US" : "ru-RU") : "";
   const title = language === "en" && movie.titleEn ? movie.titleEn : movie.title;
 
   return (
     <article className={`movieCard ${view === "list" ? "movieCardList" : ""}`}>
       <div className="posterFrame">
-        <button type="button" className="posterOpen" onClick={() => onOpen(movie.id)} aria-label={labels.catalog.details + ": " + title}><img src={movie.poster} alt="" loading="lazy" decoding="async" /></button>
-        <span className="categoryBadge">{labels.categories[movie.category]}</span>
+        <button type="button" className="posterOpen" onClick={() => onOpen(movie.id)} aria-label={labels.catalog.details + ": " + title}><PosterImage movie={movie} loading="lazy" decoding="async" /></button>
+        {showCategory && <span className="categoryBadge">{labels.categories[movie.category]}</span>}
         <div className="posterShade" />
       </div>
       {view !== "list" && (rating || watched || inWatchlist) && (
         <span className={rating ? "cardRatingBadge" : watched ? "cardRatingBadge viewed" : "cardRatingBadge watchlist"} aria-label={rating
-          ? (language === "en" ? `Rating: ${rating} of 5` : `Оценка: ${rating} из 5`)
+          ? (language === "en" ? `Rating: ${shownRating} of 5` : `Оценка: ${shownRating} из 5`)
           : watched ? (language === "en" ? "Watched, not rated" : "Просмотрено, без оценки")
           : (language === "en" ? "Want to watch" : "Хочу посмотреть")}>
-          {rating ? `★ ${rating}/5` : watched ? <Icon name="check" size={17} /> : (language === "en" ? "◷ Watchlist" : "◷ В планах")}
+          {rating ? `★ ${shownRating}` : watched ? <Icon name="check" size={17} /> : (language === "en" ? "◷ Watchlist" : "◷ В планах")}
         </span>
       )}
       <div className="movieMeta">
         <h3><button type="button" className="cardTitleButton" onClick={() => onOpen(movie.id)}>{title}</button>{movie.releaseYear ? <small className="cardYear"> · {movie.releaseYear}</small> : null}</h3>
         {view === "list" && (
           <div className="cardBottom">
-            {(rating || watched || inWatchlist) && <span className={rating ? "listRatingLabel" : watched ? "listRatingLabel viewed" : "listRatingLabel watchlist"}>{rating ? `★ ${rating}/5` : watched ? (language === "en" ? "✓ Watched" : "✓ Просмотрено") : (language === "en" ? "◷ Watchlist" : "◷ В планах")}</span>}
+            {(rating || watched || inWatchlist) && <span className={rating ? "listRatingLabel" : watched ? "listRatingLabel viewed" : "listRatingLabel watchlist"}>{rating ? `★ ${shownRating}/5` : watched ? (language === "en" ? "✓ Watched" : "✓ Просмотрено") : (language === "en" ? "◷ Watchlist" : "◷ В планах")}</span>}
             <button type="button" className="moreLink cardDetailsButton" onClick={() => onOpen(movie.id)} aria-label={labels.catalog.details + ": " + title}>{labels.catalog.details} <Icon name="chevron" size={14} /></button>
           </div>
         )}
@@ -228,6 +264,44 @@ async function optimizePoster(file) {
     throw new Error("Poster is too large");
   } finally {
     URL.revokeObjectURL(source);
+  }
+}
+
+// Small grid copy (360 px wide WebP) of an uploaded or stored poster.
+async function makePosterThumb(blob) {
+  const source = URL.createObjectURL(blob);
+  try {
+    const image = await new Promise((resolve, reject) => {
+      const element = new Image();
+      element.onload = () => resolve(element);
+      element.onerror = reject;
+      element.src = source;
+    });
+    const scale = Math.min(1, 360 / image.naturalWidth);
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+    canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
+    for (const quality of [0.78, 0.65, 0.5]) {
+      const thumb = await new Promise((resolve) => canvas.toBlob(resolve, "image/webp", quality));
+      if (thumb && thumb.type === "image/webp" && thumb.size <= 190_000) return thumb;
+    }
+    return null;
+  } finally {
+    URL.revokeObjectURL(source);
+  }
+}
+
+async function uploadPosterThumb(movieId, blob) {
+  try {
+    const thumb = await makePosterThumb(blob);
+    if (!thumb) return false;
+    const response = await fetch(`/api/movies/${movieId}/poster/thumb`, {
+      method: "POST", credentials: "same-origin", headers: { "content-type": "image/webp" }, body: thumb,
+    });
+    return response.ok;
+  } catch {
+    return false;
   }
 }
 
@@ -407,7 +481,7 @@ function AddMovieModal({ labels, onClose, onCreate, initialMovie = null }) {
               </div>)}
             {!initialMovie && form.status === "watched" && <div className="addRating wideField">
               <span>{labels.addMovie.rating} *</span>
-              <Stars value={form.rating || 0} onChange={(rating) => update("rating", rating)} label={labels.addMovie.rating} />
+              <Stars value={form.rating || 0} onChange={(rating) => update("rating", rating)} label={labels.addMovie.rating} locale={labels.locale} />
             </div>}
             <label className="wideField">
               <span>{labels.addMovie.descriptionLabel} (RU)</span>
@@ -721,7 +795,7 @@ function SeasonTracker({ movie, language, onMovieChanged }) {
             <strong>{label(cycle)}</strong>
             <small>{prettyDate(cycle.startedAt)}{cycle.endedAt?` — ${prettyDate(cycle.endedAt)}`:""}</small>
           </div>
-          <div className="seriesCycleScore">{cycle.average==null?"—":`★ ${Number(cycle.average).toLocaleString(en?"en-US":"ru-RU",{maximumFractionDigits:1})}/5`}</div>
+          <div className="seriesCycleScore">{cycle.average==null?"—":`★ ${formatRating(cycle.average,en?"en-US":"ru-RU")}/5`}</div>
         </header>
         <ul className="seasonEntries">
           {cycle.seasons.map(entry=><li key={entry.id}>
@@ -731,7 +805,7 @@ function SeasonTracker({ movie, language, onMovieChanged }) {
                   {entry.finishedAt?` — ${prettyDate(entry.finishedAt)}`:
                     cycle.outcome==="watching"?(en?" · in progress":" · в процессе"):(en?" · not finished":" · не закончили")}</span>
               </div>
-              {entry.rating!=null&&<span className="seasonRating">★ {entry.rating}/5</span>}
+              {entry.rating!=null&&<span className="seasonRating">★ {formatRating(entry.rating,en?"en-US":"ru-RU")}/5</span>}
             </div>
             <div className="seasonActions">
               <button type="button" disabled={saving} onClick={()=>edit(entry,cycle)}>{en?"Edit":"Изменить"}</button>
@@ -784,7 +858,7 @@ function SeasonTracker({ movie, language, onMovieChanged }) {
       <SeasonRangeCalendar language={language} start={startedAt} end={finishedAt}
         onChange={(start,end)=>{setStartedAt(start);setFinishedAt(end);if(!end)setRating(null);}} />
       {finishedAt&&<div className="seasonFormRating"><span>{en?"Season rating *":"Оценка сезона *"}</span>
-        <Stars value={rating||0} onChange={setRating} label={en?"Season rating":"Оценка сезона"} />
+        <Stars value={rating||0} onChange={setRating} label={en?"Season rating":"Оценка сезона"} locale={en?"en-US":"ru-RU"} />
       </div>}
       {error&&<p className="formError" role="alert">{error}</p>}
       <div className="seasonActions"><button type="submit" className="primaryButton"
@@ -825,6 +899,8 @@ export default function Home() {
   const [unresolvedGenres, setUnresolvedGenres] = useState([]);
   const [unresolvedGenresLoading, setUnresolvedGenresLoading] = useState(false);
   const [shuffleSeed, setShuffleSeed] = useState(1);
+  const [pickerMode, setPickerMode] = useState("any");
+  const [thumbJob, setThumbJob] = useState(null);
   const [view, setView] = useState("grid");
   const [selectedId, setSelectedId] = useState(null);
   const [zoomPoster, setZoomPoster] = useState(null);
@@ -1005,14 +1081,41 @@ export default function Home() {
 
   }, [selectedId]);
 
+  // Keep ?movie=ID in the address bar so a card can be shared, reloaded or closed with Back.
+  const urlMovieRef = useRef(undefined);
+  useEffect(() => {
+    if (!catalogReady || authState !== "authenticated") return;
+    if (urlMovieRef.current === undefined) {
+      // First pass after sign-in: open the card named in the address, if any.
+      const id = Number(new URL(window.location.href).searchParams.get("movie")) || null;
+      if (!movies.length && id) return;
+      urlMovieRef.current = id;
+      if (id && movies.some((movie) => movie.id === id)) { setSelectedId(id); return; }
+    }
+    const url = new URL(window.location.href);
+    const current = url.searchParams.get("movie");
+    const next = selectedId ? String(selectedId) : null;
+    if (current === next) return;
+    if (next) url.searchParams.set("movie", next); else url.searchParams.delete("movie");
+    if (next && !current) window.history.pushState({ movieModal: true }, "", url);
+    else window.history.replaceState(next ? window.history.state : null, "", url);
+  }, [selectedId, catalogReady, authState, movies]);
+  useEffect(() => {
+    const syncFromUrl = () => {
+      const id = Number(new URL(window.location.href).searchParams.get("movie")) || null;
+      setSelectedId(id);
+      if (!id) { setRandomHistory([]); setRandomIndex(-1); }
+    };
+    window.addEventListener("popstate", syncFromUrl);
+    return () => window.removeEventListener("popstate", syncFromUrl);
+  }, []);
   useEffect(() => {
     const overlayOpen = selectedId || accessPromptOpen || addMovieOpen || installGuideOpen || collectionInfoOpen;
     document.body.style.overflow = overlayOpen ? "hidden" : "";
     const closeOnEscape = (event) => {
       if (event.key === "Escape") {
-        setSelectedId(null);
-        setRandomHistory([]);
-        setRandomIndex(-1);
+        if (window.history.state?.movieModal && new URL(window.location.href).searchParams.get("movie")) window.history.back();
+        else { setSelectedId(null); setRandomHistory([]); setRandomIndex(-1); }
         setAccessPromptOpen(false);
         setAddMovieOpen(false);
         setInstallGuideOpen(false);
@@ -1074,25 +1177,6 @@ export default function Home() {
     return undefined;
   };
 
-
-  const updateSharedRating = (movieId, rating) => {
-    if (syncState === "offline") return;
-    setMovies((current) => current.map((movie) => movie.id !== movieId ? movie : ({
-      ...movie, progress: { ...movie.progress, rating },
-    })));
-    setSyncState("saving");
-    requestQueue.current = requestQueue.current.then(async () => {
-      const response = await fetch(`/api/movies/${movieId}/rating`, {
-        method: "PATCH", credentials: "same-origin",
-        headers: { "content-type": "application/json" }, body: JSON.stringify({ rating }),
-      });
-      if (!response.ok) throw new Error("Could not save family rating.");
-      setSyncState("synced");
-    }).catch(async () => {
-      await loadCatalog();
-      setSyncState("error");
-    });
-  };
 
   const updateMember = (movieId, patch, selectedMember = activeMember) => {
     if (syncState === "offline") return;
@@ -1189,6 +1273,7 @@ export default function Home() {
         headers: { "content-type": poster.type || "image/webp" }, body: poster,
       });
       if (!upload.ok) throw new Error(t.sync.error);
+      await uploadPosterThumb(movieId, poster);
     }
     await loadCatalog();
     setEditingMovie(null);
@@ -1201,84 +1286,6 @@ export default function Home() {
     if (!response.ok) { setSyncState("error"); return; }
     setSelectedId(null);
     await loadCatalog();
-  };
-
-  const performUpdateProgress = (movieId, patch) => {
-    if (syncState === "offline") return;
-    setMovies((current) => current.map((movie) => {
-      if (movie.id !== movieId) return movie;
-      const next = { ...movie.progress, ...patch };
-      if (patch.status === "watched" && !next.lastWatchedAt) {
-        next.lastWatchedAt = new Date().toISOString();
-        next.watchCount = Math.max(1, next.watchCount || 0);
-      }
-      if (patch.status === "unwatched") {
-        next.lastWatchedAt = null;
-        next.watchCount = 0;
-      }
-      if (patch.lastWatchedAt) next.status = "watched";
-      return { ...movie, progress: next };
-    }));
-    setSyncState("saving");
-
-    requestQueue.current = requestQueue.current
-      .then(async () => {
-        const response = await fetch(`/api/movies/${movieId}/progress`, {
-          method: "PATCH",
-          credentials: "same-origin",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify(patch),
-        });
-        if (response.status === 401) {
-          setAuthState("guest");
-          pendingAction.current = () => performUpdateProgress(movieId, patch);
-          setAccessPromptOpen(true);
-          throw new Error("Authentication required");
-        }
-        if (!response.ok) throw new Error("Progress update failed");
-        const data = await response.json();
-        setMovies((current) => current.map((movie) => movie.id === movieId
-          ? { ...movie, progress: data.progress }
-          : movie));
-        if (patch.status || Object.prototype.hasOwnProperty.call(patch, "lastWatchedAt")) {
-          setHistoryOpen(false);
-          setHistoryDates([]);
-        }
-        setSyncState("synced");
-      })
-      .catch(async () => {
-        setSyncState("error");
-        await loadCatalog();
-      });
-  };
-
-  const updateProgress = (movieId, patch) => {
-    requireAccess(() => performUpdateProgress(movieId, patch));
-  };
-
-  const performResetMovie = async (movieId) => {
-    if (syncState === "offline") return;
-    const response = await fetch(`/api/movies/${movieId}/progress`, {
-      method: "DELETE",
-      credentials: "same-origin",
-    });
-    if (response.status === 401) {
-      setAuthState("guest");
-      pendingAction.current = () => performResetMovie(movieId);
-      setAccessPromptOpen(true);
-      return;
-    }
-    if (response.ok) {
-      const data = await response.json();
-      setMovies((current) => current.map((movie) => movie.id === movieId
-        ? { ...movie, progress: data.progress }
-        : movie));
-      setSelectedId(null);
-    }
-  };
-
-  const resetMovie = (movieId) => {
-    requireAccess(() => performResetMovie(movieId));
   };
 
   const performExportBackup = async () => {
@@ -1384,6 +1391,7 @@ export default function Home() {
         body: optimizedPoster,
       });
       if (!posterResponse.ok) setSyncState("error");
+      else await uploadPosterThumb(data.movie.id, optimizedPoster);
     }
 
     await loadCatalog();
@@ -1419,7 +1427,7 @@ export default function Home() {
       if (!matchesMovieQuery(movie, query, t.locale)) return false;
       if (status === "watchlist" && movie.progress.status === "watched" && !personalFor(movie, activeMember).wantsToWatch) return false;
       if (!matchesGenreFilter(movie.genreIds, genre)) return false;
-      if (statusOrder.includes(status) && movie.progress.status !== status) return false;
+      if ((status === "watched" || status === "unwatched") && movie.progress.status !== status) return false;
       return true;
     });
 
@@ -1445,6 +1453,22 @@ export default function Home() {
   const watchedCount = movies.filter((movie) => movie.progress.status === "watched").length;
   const watchlistCount = movies.filter((movie) => movie.progress.status !== "watched" || personalFor(movie, activeMember).wantsToWatch).length;
   const ratedCount = movies.filter((movie) => movie.progress.rating).length;
+  const missingThumbs = movies.filter((movie) => movie.poster?.startsWith("/api/posters/") && !movie.hasThumb);
+  const generateMissingThumbs = async () => {
+    const queue = [...missingThumbs];
+    let done = 0, failed = 0;
+    setThumbJob({ running: true, done, failed, total: queue.length });
+    for (const movie of queue) {
+      try {
+        const response = await fetch(posterSrc(movie, "full"), { credentials: "same-origin" });
+        if (!response.ok || !(await uploadPosterThumb(movie.id, await response.blob()))) failed += 1;
+      } catch { failed += 1; }
+      done += 1;
+      setThumbJob({ running: true, done, failed, total: queue.length });
+    }
+    setThumbJob({ running: false, done, failed, total: queue.length });
+    await loadCatalog();
+  };
   const potentialDuplicatePairs = useMemo(() => findPotentialDuplicatePairs(movies), [movies]);
   const visibleLibraryAlerts = libraryAlertsReady
     ? potentialDuplicatePairs.filter((pair) => !dismissedLibraryAlerts.includes(pair.key))
@@ -1476,8 +1500,10 @@ export default function Home() {
   const selected = movies.find((movie) => movie.id === selectedId) || null;
   const randomMode = randomIndex >= 0;
 
+  const pickerOptions = { wantsToWatch: (movie) => personalFor(movie, activeMember).wantsToWatch };
+  const pickerCandidates = pickerPool(filtered, pickerMode, pickerOptions);
   const getRandomId = (excludeId = null) => {
-    const pool = filtered;
+    const pool = pickerCandidates;
     const remaining = pool.filter((movie) => !randomHistory.includes(movie.id));
     const candidates = remaining.length ? remaining : pool.filter((movie) => movie.id !== excludeId);
     return candidates.length ? candidates[Math.floor(Math.random() * candidates.length)].id : null;
@@ -1520,7 +1546,9 @@ export default function Home() {
     setSelectedId(movieId);
   };
 
+  // The phone's Back gesture closes the card instead of leaving the app.
   const closeMovie = () => {
+    if (window.history.state?.movieModal) { window.history.back(); return; }
     setSelectedId(null);
     setRandomHistory([]);
     setRandomIndex(-1);
@@ -1568,9 +1596,15 @@ export default function Home() {
       <section className="catalogSection" id="top">
         <div className="sectionIntro catalogIntro discoveryIntro">
           <h1>{language === "en" ? "What should we watch?" : "Что посмотрим?"}</h1>
-          <button type="button" className="catalogRandom" onClick={chooseRandom} disabled={!filtered.length}>
-            <Icon name="shuffle" size={18} /> {t.nav.random}
-          </button>
+          <div className="pickerBox">
+            <div className="pickerModes" role="radiogroup" aria-label={language === "en" ? "What to pick from" : "Из чего выбирать"}>
+              {PICKER_MODES.map((mode) => <button type="button" key={mode} role="radio" aria-checked={pickerMode === mode}
+                className={pickerMode === mode ? "active" : ""} onClick={() => setPickerMode(mode)}>{pickerLabels[mode][language === "en" ? 1 : 0]}</button>)}
+            </div>
+            <button type="button" className="catalogRandom" onClick={chooseRandom} disabled={!pickerCandidates.length}>
+              <Icon name="shuffle" size={18} /> {pickerCandidates.length ? t.nav.random : (language === "en" ? "Nothing fits" : "Ничего не подходит")}
+            </button>
+          </div>
         </div>
 
         <div className="toolbar">
@@ -1581,7 +1615,8 @@ export default function Home() {
           </label>
           <select value={status} onChange={(event) => setStatus(event.target.value)} aria-label={t.modal.status}>
             <option value="all">{t.catalog.allStatuses}</option>
-            {statusOrder.map((item) => <option key={item} value={item}>{t.catalog[item]}</option>)}
+            <option value="watched">{t.catalog.watched}</option>
+            <option value="unwatched">{t.catalog.unwatched}</option>
             <option value="watchlist">{t.family.watchlist}</option>
           </select>
           <select value={genre} onChange={event=>setGenre(event.target.value)} aria-label={language==="en"?"Genre":"Жанр"}>
@@ -1589,7 +1624,7 @@ export default function Home() {
             {availableGenres.map(id=><option value={id} key={id}>{genreName(id)}</option>)}
           </select>
           <select value={sort} onChange={(event) => {setSort(event.target.value);setSortDirection("desc");}} aria-label={t.catalog.collectionOrder}>
-            <option value="random">{language === "en" ? "Default order" : "Обычный порядок"}</option>
+            <option value="random">{language === "en" ? "Default order" : "По порядку"}</option>
             <option value="rating">{language === "en" ? "By rating" : "По оценке"}</option>
             <option value="year">{language === "en" ? "By release year" : "По году выпуска"}</option>
             <option value="oldest">{language === "en" ? "Time since watched" : "Давно не смотрели"}</option>
@@ -1616,6 +1651,7 @@ export default function Home() {
                 labels={t}
                 onOpen={openMovie}
                 view={view}
+                showCategory={category === "all"}
               />
             ))}
           </div>
@@ -1635,10 +1671,6 @@ export default function Home() {
         <div className="footerActions">
           <button type="button" onClick={() => setInstallGuideOpen(true)}><Icon name="share" size={17} /> {t.footer.homeScreen}</button>
           <button type="button" onClick={exportBackup}><Icon name="download" size={17} /> {t.footer.export}</button>
-          <button type="button" onClick={() => restoreInputRef.current?.click()}><Icon name="upload" size={17} /> {t.family.restore}</button>
-          <input ref={restoreInputRef} className="visuallyHidden" type="file" accept=".json,application/json" onChange={async (event) => {
-            const file = event.target.files?.[0]; event.target.value = ""; if (file) await restoreFromFile(file);
-          }} />
           <button type="button" onClick={authState === "authenticated" ? logout : () => requireAccess()}>
             <Icon name={authState === "authenticated" ? "logout" : "lock"} size={17} />
             {authState === "authenticated" ? t.nav.logout : t.nav.edit}
@@ -1658,6 +1690,22 @@ export default function Home() {
               <div><strong>{ratedCount}</strong><span>{language === "en" ? "Rated" : "С оценкой"}</span></div>
               <div><strong>{watchlistCount}</strong><span>{language === "en" ? "Watchlist" : "Хочу посмотреть"}</span></div>
             </div>
+            <section className="libraryMaintenance">
+              <h3>{language==="en"?"Maintenance":"Обслуживание"}</h3>
+              <p>{language==="en"
+                ?`Light grid previews: ${missingThumbs.length ? `${missingThumbs.length} uploaded posters still load at full size.` : "all uploaded posters have them."}`
+                :`Лёгкие превью для сетки: ${missingThumbs.length ? `${missingThumbs.length} загруженных постеров пока грузятся в полном размере.` : "есть у всех загруженных постеров."}`}</p>
+              <div className="maintenanceActions">
+                {missingThumbs.length>0&&<button type="button" disabled={Boolean(thumbJob?.running)||syncState==="offline"} onClick={generateMissingThumbs}>
+                  {thumbJob?.running?(language==="en"?`Creating… ${thumbJob.done}/${thumbJob.total}`:`Создаём… ${thumbJob.done}/${thumbJob.total}`):(language==="en"?"Create previews":"Создать превью")}
+                </button>}
+                <button type="button" onClick={() => restoreInputRef.current?.click()}><Icon name="upload" size={17} /> {t.family.restore}</button>
+                <input ref={restoreInputRef} className="visuallyHidden" type="file" accept=".json,application/json" onChange={async (event) => {
+                  const file = event.target.files?.[0]; event.target.value = ""; if (file) await restoreFromFile(file);
+                }} />
+              </div>
+              {thumbJob&&!thumbJob.running&&<p role="status">{language==="en"?`Previews created: ${thumbJob.done - thumbJob.failed}.`:`Создано превью: ${thumbJob.done - thumbJob.failed}.`}{thumbJob.failed?(language==="en"?` Failed: ${thumbJob.failed}.`:` Не удалось: ${thumbJob.failed}.`):""}</p>}
+            </section>
             <section className="libraryGenreSync">
               <h3>{language==="en"?"TMDB genres":"Жанры TMDB"}</h3>
               <p>{language==="en"?"Fill genres for existing titles using exact TMDB title/year matches. Uncertain matches are skipped; titles, ratings and posters are not changed.":"Подобрать жанры существующим фильмам по точному совпадению названия и года. Неоднозначные совпадения пропускаются; названия, оценки и постеры не изменяются."}</p>
@@ -1693,7 +1741,7 @@ export default function Home() {
                     <p>{language === "en" ? "Possible duplicate entries. Review before deleting anything." : "Возможно, эти записи дублируются. Проверьте их перед удалением."}</p>
                     <div className="libraryAlertMovies">
                       {[first,second].map((movie) => <button type="button" key={movie.id} className="libraryAlertMovie" onClick={() => openAlertMovie(movie.id)}>
-                        <img src={movie.poster} alt="" loading="lazy" />
+                        <PosterImage movie={movie} loading="lazy" />
                         <span>{language === "en" && movie.titleEn ? movie.titleEn : movie.title} {movie.releaseYear ? `(${movie.releaseYear})` : ""}</span>
                       </button>)}
                     </div>
@@ -1725,7 +1773,7 @@ export default function Home() {
           )}
           <section className={randomMode ? "movieModal randomMode" : "movieModal"} role="dialog" aria-modal="true" aria-label={selected.title} onMouseDown={(event) => event.stopPropagation()}>
             <button type="button" className="modalClose" onClick={closeMovie} aria-label={t.modal.close}><Icon name="close" size={22} /></button>
-            <div className="modalPoster"><button type="button" className="modalPosterZoom" onClick={()=>setZoomPoster({src:selected.poster,title:selected.title})} aria-label={language==="en"?"Enlarge poster":"Увеличить постер"}><img src={selected.poster} alt={selected.title}/><span className="posterZoomHint">{language==="en"?"View full size":"Увеличить"}</span></button></div>
+            <div className="modalPoster"><button type="button" className="modalPosterZoom" onClick={()=>setZoomPoster({src:posterSrc(selected,"full"),title:selected.title})} aria-label={language==="en"?"Enlarge poster":"Увеличить постер"}><PosterImage movie={selected} size="full" alt={selected.title}/><span className="posterZoomHint">{language==="en"?"View full size":"Увеличить"}</span></button></div>
             <div className="modalInfo">
               <span className="modalCategory">{t.categories[selected.category]}</span>
               <h2>{language === "en" && selected.titleEn ? selected.titleEn : selected.title}</h2>
@@ -1734,19 +1782,12 @@ export default function Home() {
               {!!normalizeGenreIds(selected.genreIds).length && <div className="movieGenreTags" aria-label={language==="en"?"Genres":"Жанры"}>
                 {normalizeGenreIds(selected.genreIds).map(id=><span key={id}>{genreName(id)}</span>)}
               </div>}
-              {!selected.tmdbId&&<TmdbGenreMatcher key={selected.id} movie={selected} language={language}
-                onMatched={updated=>{
-                  setMovies(current=>current.map(item=>item.id===updated.id?updated:item));
-                  setUnresolvedGenres(current=>current.filter(item=>item.id!==updated.id));
-                }}/>}
-
-
               <div className="familyRatings"><span>{selected.category === "series"
                 ? (language === "en" ? "Average season rating" : "Средняя оценка сезонов")
                 : (language === "en" ? "Current rating" : "Актуальная оценка")}</span>
                 <span className="seriesAverageRating" aria-live="polite">{selected.progress.rating == null
                   ? (language === "en" ? "No rating yet" : "Пока без оценки")
-                  : `★ ${Number(selected.progress.rating).toLocaleString(language === "en" ? "en-US" : "ru-RU",{maximumFractionDigits:1})}/5`}</span>
+                  : `★ ${formatRating(selected.progress.rating, language === "en" ? "en-US" : "ru-RU")}/5`}</span>
               </div>
               <button type="button" className={personal(selected).wantsToWatch ? "watchlistButton active" : "watchlistButton"} onClick={() => updateMember(selected.id, { wantsToWatch: !personal(selected).wantsToWatch })}>{personal(selected).wantsToWatch ? t.family.inWatchlist : t.family.addWatchlist}</button>
 
@@ -1763,7 +1804,7 @@ export default function Home() {
 <div className="watchEventLine"><strong>{new Intl.DateTimeFormat(t.locale,{day:"numeric",month:"long",year:"numeric"}).format(new Date(event.watchedAt))}</strong>
                             <select className="watchEventRatingSelect" aria-label={language === "en" ? "Viewing rating" : "Оценка просмотра"} value={event.rating ?? ""} onChange={(change)=>updateWatchRating(event.id,change.target.value ? Number(change.target.value) : null)}>
                               <option value="">☆ —</option>
-                              {[1,2,3,4,5].map(value=><option key={value} value={value}>★ {value}/5</option>)}
+                              <RatingOptions locale={t.locale} />
                             </select>
                           </div>
                           <button type="button" onClick={()=>setConfirmDelete({kind:"watch",id:event.id})}>{t.family.removeWatch}</button>
@@ -1777,7 +1818,7 @@ export default function Home() {
                     <label className="watchDate"><span>{t.modal.date}</span><ViewingDateField label={t.modal.date} value={watchDate} language={language} max={todayLocal()} onChange={setWatchDate} /></label>
                     <div className="watchRatingInput">
                       <span>{language === "en" ? "Rating for this viewing (optional)" : "Оценка этого просмотра (необязательно)"}</span>
-                      <Stars value={watchRating || 0} onChange={setWatchRating} label={language === "en" ? "Viewing rating" : "Оценка просмотра"} />
+                      <Stars value={watchRating || 0} onChange={setWatchRating} label={language === "en" ? "Viewing rating" : "Оценка просмотра"} locale={t.locale} />
                     </div>
                     <button className="primaryButton recordButton" type="button" onClick={recordWatch} disabled={watchSubmitting || syncState === "offline"}>{watchSubmitting ? t.sync.saving : t.family.recordWatch}</button>
                   </div>
@@ -1793,7 +1834,7 @@ export default function Home() {
 <div className="watchEventLine"><strong>{new Intl.DateTimeFormat(t.locale, {day:"numeric",month:"long",year:"numeric"}).format(new Date(event.watchedAt))}</strong>
                             <select className="watchEventRatingSelect" aria-label={language === "en" ? "Viewing rating" : "Оценка просмотра"} value={event.rating ?? ""} onChange={(change)=>updateWatchRating(event.id,change.target.value ? Number(change.target.value) : null)}>
                               <option value="">☆ —</option>
-                              {[1,2,3,4,5].map(value=><option key={value} value={value}>★ {value}/5</option>)}
+                              <RatingOptions locale={t.locale} />
                             </select>
                           </div>
                         <button type="button" onClick={() => setConfirmDelete({kind:"watch",id:event.id})} aria-label={t.family.removeWatch}>{t.family.removeWatch}</button>
@@ -1808,6 +1849,14 @@ export default function Home() {
                 <span>{t.modal.notes}</span>
                 <textarea value={noteDraft} onChange={(event) => setNoteDraft(event.target.value)} placeholder={t.modal.notesPlaceholder} />
               </label>
+              {!selected.tmdbId&&<details className="tmdbMatcherDetails">
+                <summary>{language==="en"?"Find genres on TMDB":"Подобрать жанры в TMDB"}</summary>
+                <TmdbGenreMatcher key={selected.id} movie={selected} language={language}
+                onMatched={updated=>{
+                  setMovies(current=>current.map(item=>item.id===updated.id?updated:item));
+                  setUnresolvedGenres(current=>current.filter(item=>item.id!==updated.id));
+                }}/>
+              </details>}
               <div className="modalActions">
                 <button type="button" className="saveNote" disabled={noteDraft === personal(selected).notes} onClick={() => updateMember(selected.id, { notes: noteDraft })}>{t.modal.saveNotes}</button>
                 <button type="button" className="resetMovie" onClick={() => { setEditingMovie(selected); setSelectedId(null); }}>{t.family.editMovie}</button>

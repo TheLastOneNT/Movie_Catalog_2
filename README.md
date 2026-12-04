@@ -1,6 +1,6 @@
 # Movie Catalog
 
-A bilingual family movie library with a public catalog and synchronized ratings, viewing status, favorites, viewing dates, watch history, and notes.
+A bilingual, private household movie library: one shared rating per title (half stars), viewing dates and history, series seasons, a watchlist, notes and a "what should we watch?" picker.
 
 ## Architecture
 
@@ -9,7 +9,7 @@ A bilingual family movie library with a public catalog and synchronized ratings,
 - **API:** Cloudflare Worker
 - **Database:** Cloudflare D1 (SQLite)
 - **Hosting:** Cloudflare Workers Static Assets
-- **Access:** public read-only browsing; one shared household key enables writes through a secure, HTTP-only session cookie
+- **Access:** the whole catalog is private. One shared household key (`ACCESS_KEY`) opens an HTTP-only session cookie; ten wrong keys from one IP within 15 minutes lock that IP out for the rest of the window
 - **Cost target:** Cloudflare Free plan
 - **Installability:** progressive web app metadata for adding the catalog to an iPhone or Android home screen without an app store
 
@@ -61,7 +61,7 @@ Schema changes are versioned in `migrations/`. Never edit an already-applied mig
 
 ## Backups
 
-The footer includes a JSON export. Cloudflare D1 also supports point-in-time recovery within the retention period provided by the active plan.
+The footer includes a JSON export; restore lives in the collection info dialog (ⓘ) under Maintenance. Cloudflare D1 also supports point-in-time recovery within the retention period provided by the active plan.
 
 ## Security
 
@@ -82,3 +82,12 @@ On iPhone: open the deployed site in Safari, tap Share → Add to Home Screen. A
 ## Optional TMDB auto-fill
 
 To enable optional movie/series search when adding a title, obtain an **API Read Access Token** from The Movie Database and configure it as a Cloudflare Worker secret: `npx wrangler secret put TMDB_READ_TOKEN`. Do not commit the token. All TMDB requests go through the Worker, and nothing is shared in the public frontend. TMDB is free for qualifying noncommercial uses with attribution; review its terms. Poster files are copied into D1 when possible, otherwise a TMDB image URL remains as fallback. Manual addition works without any TMDB token. https://developer.themoviedb.org/docs/faq
+
+## v6 — deployment checklist
+
+1. Export a JSON backup (footer) as usual.
+2. Apply the additive migration **before** merging: `npm run db:migrate:remote` (creates `movie_poster_thumbs` and `login_failures`; no existing table or row changes). The Worker degrades safely if it runs before the migration: no thumbnails and no login lock-out, nothing breaks.
+3. Merge to `main` (Cloudflare Workers Builds deploys automatically).
+4. Open ⓘ → Maintenance → "Create previews" once, so uploaded D1 posters get light grid copies. Static posters already ship with `public/posters/thumb/*.webp`.
+
+What changed for the household: half-star ratings (★4,5); the score of the latest *rated* viewing stays visible after an unrated rewatch; the picker can choose from new titles, long-unseen titles, favourites (★4+) or the watchlist; each open card has its own address (`?movie=ID`) and closes with the Back gesture.

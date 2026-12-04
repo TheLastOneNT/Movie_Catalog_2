@@ -2,12 +2,16 @@ import { normalizeProgressPatch, ValidationError } from "./progress.js";
 import { averageRatedSeasons } from "../lib/series-cycles.js";
 import { findDuplicateTitle, normalizeTitle } from "../lib/title-duplicates.js";
 import { writeWeeklyBackup } from "./scheduled-backup.js";
+import { isValidRating } from "../lib/ratings.js";
 import { validateBackup, bytesToBase64, base64ToBytes, BackupError, MAX_BACKUP_BYTES } from "./backup.js";
 
 const SESSION_COOKIE = "movie_catalog_session";
 const MOVIE_CATEGORIES = new Set(["movies", "series", "cartoons", "documentaries"]);
 const POSTER_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 const MAX_POSTER_BYTES = 1_500_000;
+const MAX_THUMB_BYTES = 200_000;
+const LOGIN_WINDOW_MS = 15 * 60_000;
+const LOGIN_MAX_FAILURES = 10;
 const JSON_HEADERS = {
   "content-type": "application/json; charset=utf-8",
   "cache-control": "no-store",
@@ -61,6 +65,34 @@ function sessionCookie(value, request, maxAge) {
   return `${SESSION_COOKIE}=${encodeURIComponent(value)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${secure}`;
 }
 
+// Brute-force guard for the single household key. Fails open if migration 0008
+// has not been applied yet, so a missing table never locks the family out.
+async function loginBlocked(env, ip) {
+  if (!env.DB) return false;
+  try {
+    const row = await env.DB.prepare("SELECT failures, first_failed_at FROM login_failures WHERE ip = ?").bind(ip).first();
+    return Boolean(row && Date.now() - row.first_failed_at < LOGIN_WINDOW_MS && row.failures >= LOGIN_MAX_FAILURES);
+  } catch { return false; }
+}
+async function recordLoginFailure(env, ip) {
+  if (!env.DB) return;
+  const now = Date.now();
+  try {
+    await env.DB.prepare(`
+      INSERT INTO login_failures (ip, failures, first_failed_at) VALUES (?, 1, ?)
+      ON CONFLICT(ip) DO UPDATE SET
+        failures = CASE WHEN ? - first_failed_at >= ? THEN 1 ELSE failures + 1 END,
+        first_failed_at = CASE WHEN ? - first_failed_at >= ? THEN ? ELSE first_failed_at END
+    `).bind(ip, now, now, LOGIN_WINDOW_MS, now, LOGIN_WINDOW_MS, now).run();
+    // Keep the table tiny: forget stale entries.
+    await env.DB.prepare("DELETE FROM login_failures WHERE first_failed_at < ?").bind(now - 24 * 3_600_000).run();
+  } catch {}
+}
+async function clearLoginFailures(env, ip) {
+  if (!env.DB) return;
+  try { await env.DB.prepare("DELETE FROM login_failures WHERE ip = ?").bind(ip).run(); } catch {}
+}
+
 async function readJson(request) {
   const length = Number(request.headers.get("content-length") || 0);
   if (length > 20_000) throw new ValidationError("The request body is too large.");
@@ -81,7 +113,8 @@ function assertSameOrigin(request, url) {
 // different order are corrected immediately after deployment (no DB migration).
 // Series ratings aggregate the latest *rated* completed viewing of each
 // distinct season. Ratings are not weighted by how often a season was rewatched.
-// Movies keep their existing latest-calendar-date semantics.
+// Movies show the rating of their latest *rated* viewing: an unrated rewatch
+// no longer hides the score the household gave earlier.
 // Ratings are derived exclusively from dated viewing records.
 // A series' published rating is computed from its most recently completed
 // viewing cycle. An active rewatch cannot silently overwrite the last result.
@@ -93,7 +126,7 @@ const EFFECTIVE_RATING_SQL = `(
         PARTITION BY sv.cycle_id,sv.season_number
         ORDER BY sv.finished_at DESC,sv.started_at DESC,sv.id DESC
       ) AS ranking FROM season_viewings sv
-      WHERE sv.finished_at IS NOT NULL AND sv.rating IS NOT NULL
+      WHERE sv.movie_id=m.id AND sv.finished_at IS NOT NULL AND sv.rating IS NOT NULL
     ) latest WHERE latest.cycle_id = (
       SELECT sc.id FROM series_cycles sc
       WHERE sc.movie_id=m.id AND sc.outcome IN ('completed','stopped')
@@ -102,7 +135,7 @@ const EFFECTIVE_RATING_SQL = `(
       ORDER BY sc.ended_at DESC,sc.id DESC LIMIT 1
     ) AND latest.ranking=1
   ) ELSE (
-    SELECT wh.rating FROM watch_history wh WHERE wh.movie_id=m.id
+    SELECT wh.rating FROM watch_history wh WHERE wh.movie_id=m.id AND wh.rating IS NOT NULL
     ORDER BY substr(wh.watched_at,1,10) DESC,wh.id DESC LIMIT 1
   ) END
 )`;
@@ -115,6 +148,8 @@ function mapMovie(row) {
     description: row.description_ru,
     descriptionEn: row.description_en,
     poster: row.poster_path,
+    posterVersion: row.updated_at || null,
+    hasThumb: Boolean(row.has_thumb),
     releaseYear: row.release_year,
     tmdbId: row.tmdb_id ?? null,
     tmdbMediaType: row.tmdb_media_type ?? null,
@@ -151,11 +186,11 @@ async function getProgress(env, movieId) {
 }
 
 async function listCatalog(env) {
-  const [result, memberRows] = await Promise.all([
+  const [result, memberRows, thumbIds] = await Promise.all([
     env.DB.prepare(`
     SELECT
       m.id, m.category, m.title_ru, m.title_en, m.description_ru, m.description_en,
-      m.poster_path, m.release_year, m.tmdb_id, m.tmdb_media_type, m.genre_ids, m.collection_order,
+      m.poster_path, m.updated_at, m.release_year, m.tmdb_id, m.tmdb_media_type, m.genre_ids, m.collection_order,
       p.status, p.rating, ${EFFECTIVE_RATING_SQL} AS effective_rating, p.is_favorite, p.last_watched_at, p.watch_count,
       p.notes, p.updated_at AS progress_updated_at
     FROM movies m
@@ -163,6 +198,7 @@ async function listCatalog(env) {
     ORDER BY m.collection_order ASC
   `).all(),
     env.DB.prepare("SELECT movie_id, member_id, rating, is_favorite, wants_to_watch, notes FROM member_progress").all(),
+    listThumbIds(env),
   ]);
 
   const membersByMovie = new Map();
@@ -172,14 +208,16 @@ async function listCatalog(env) {
       rating: row.rating, isFavorite: Boolean(row.is_favorite), wantsToWatch: Boolean(row.wants_to_watch), notes: row.notes || "",
     };
   }
-  return result.results.map((row) => ({ ...mapMovie(row), members: membersByMovie.get(row.id) || {} }));
+  return result.results.map((row) => ({
+    ...mapMovie({ ...row, has_thumb: thumbIds.has(row.id) }), members: membersByMovie.get(row.id) || {},
+  }));
 }
 
 async function getCatalogMovie(env, movieId) {
   const row = await env.DB.prepare(`
     SELECT
       m.id, m.category, m.title_ru, m.title_en, m.description_ru, m.description_en,
-      m.poster_path, m.release_year, m.tmdb_id, m.tmdb_media_type, m.genre_ids, m.collection_order,
+      m.poster_path, m.updated_at, m.release_year, m.tmdb_id, m.tmdb_media_type, m.genre_ids, m.collection_order,
       p.status, p.rating, ${EFFECTIVE_RATING_SQL} AS effective_rating, p.is_favorite, p.last_watched_at, p.watch_count,
       p.notes, p.updated_at AS progress_updated_at
     FROM movies m
@@ -187,6 +225,7 @@ async function getCatalogMovie(env, movieId) {
     WHERE m.id = ?
   `).bind(movieId).first();
   if (!row) return null;
+  row.has_thumb = (await listThumbIds(env, movieId)).has(movieId);
   const members = await env.DB.prepare(
     "SELECT member_id, rating, is_favorite, wants_to_watch, notes FROM member_progress WHERE movie_id = ?",
   ).bind(movieId).all();
@@ -232,32 +271,6 @@ async function saveNormalizedProgress(env, movieId, normalized, now) {
   ).run();
 
   return mapProgress(await getProgress(env, movieId));
-}
-
-async function updateSharedRating(request, env, movieId) {
-  const input = await readJson(request);
-  if (!Object.prototype.hasOwnProperty.call(input, "rating") ||
-      !(input.rating === null || (Number.isInteger(input.rating) && input.rating >= 1 && input.rating <= 5))) {
-    throw new ValidationError("Shared rating must be 1–5 or null.");
-  }
-  const movie = await env.DB.prepare("SELECT id FROM movies WHERE id = ?").bind(movieId).first();
-  if (!movie) return json({ error: "Movie not found." }, 404);
-  return json({ error: "Ratings are derived from dated viewing history." }, 409);
-}
-
-async function updateProgress(request, env, movieId) {
-  const movie = await env.DB.prepare("SELECT id FROM movies WHERE id = ?").bind(movieId).first();
-  if (!movie) return json({ error: "Movie not found." }, 404);
-
-  const currentRow = await getProgress(env, movieId);
-  const current = mapProgress(currentRow);
-  const input = await readJson(request);
-  if (input.status === "unwatched" && current.watchCount > 0) {
-    throw new ValidationError("Remove viewing dates individually; changing a status cannot erase history.");
-  }
-  const normalized = normalizeProgressPatch(input, current);
-  const now = new Date().toISOString();
-  return json({ progress: await saveNormalizedProgress(env, movieId, normalized, now) });
 }
 
 function optionalText(value, field, maxLength) {
@@ -535,6 +548,7 @@ async function applyTmdbMatch(request, env, movieId) {
           optionalText(data.description.slice(0,3000),"Russian description",3000),data.releaseYear,`/api/posters/${movieId}`,
           input.tmdbId,input.mediaType,JSON.stringify(data.genreIds),movieId),
     ]);
+    await dropThumb(env, movieId);
   } else {
     await env.DB.prepare(`UPDATE movies SET title_en=COALESCE(?,title_en), description_en=COALESCE(?,description_en),
       description_ru=CASE WHEN description_ru IS NULL OR description_ru='' THEN ? ELSE description_ru END,
@@ -561,8 +575,9 @@ async function archiveTmdbPoster(env, movieId, url) {
         ON CONFLICT(movie_id) DO UPDATE SET content_type=excluded.content_type,
         image=excluded.image, updated_at=CURRENT_TIMESTAMP
       `).bind(movieId, contentType, bytes),
-      env.DB.prepare("UPDATE movies SET poster_path = ? WHERE id = ?").bind(`/api/posters/${movieId}`, movieId),
+      env.DB.prepare("UPDATE movies SET poster_path = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?").bind(`/api/posters/${movieId}`, movieId),
     ]);
+    await dropThumb(env, movieId);
   } catch (error) { console.warn("TMDB poster archival failed", error); }
 }
 
@@ -602,9 +617,9 @@ async function createMovie(request, env) {
     const firstDay = validateViewingDay(input.startedAt);
     const finalDay = validateViewingDay(input.lastWatchedAt);
     if (finalDay < firstDay) throw new ValidationError("A series end date must not precede its start date.");
-    if (!Number.isInteger(input.rating) || input.rating < 1 || input.rating > 5)
+    if (!isValidRating(input.rating))
       throw new ValidationError("Rate the completed season from 1 to 5.");
-  } else if (input.status === "watched" && (!Number.isInteger(input.rating) || input.rating < 1 || input.rating > 5)) {
+  } else if (input.status === "watched" && !isValidRating(input.rating)) {
     throw new ValidationError("A watched movie requires a 1–5 rating.");
   }
   if (input.status === "watched") validateWatchDate(input.lastWatchedAt);
@@ -678,17 +693,6 @@ async function createMovie(request, env) {
   return json({ movie: await getCatalogMovie(env, movieId) }, 201);
 }
 
-async function ensurePosterTable(env) {
-  await env.DB.prepare(`
-    CREATE TABLE IF NOT EXISTS movie_posters (
-      movie_id INTEGER PRIMARY KEY REFERENCES movies(id) ON DELETE CASCADE,
-      content_type TEXT NOT NULL,
-      image BLOB NOT NULL,
-      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-    )
-  `).run();
-}
-
 async function uploadPoster(request, env, movieId) {
   const movie = await env.DB.prepare("SELECT id FROM movies WHERE id = ?").bind(movieId).first();
   if (!movie) return json({ error: "Movie not found." }, 404);
@@ -700,7 +704,6 @@ async function uploadPoster(request, env, movieId) {
   const image = await request.arrayBuffer();
   if (!image.byteLength || image.byteLength > MAX_POSTER_BYTES) throw new ValidationError("The poster is too large.");
 
-  await ensurePosterTable(env);
   await env.DB.batch([
     env.DB.prepare(`
       INSERT INTO movie_posters (movie_id, content_type, image, updated_at)
@@ -713,20 +716,67 @@ async function uploadPoster(request, env, movieId) {
     env.DB.prepare("UPDATE movies SET poster_path = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?")
       .bind(`/api/posters/${movieId}`, movieId),
   ]);
+  await dropThumb(env, movieId);
 
   return json({ poster: `/api/posters/${movieId}` });
 }
 
-async function getPoster(env, movieId) {
-  const row = await env.DB.prepare(
-    "SELECT content_type, image, updated_at FROM movie_posters WHERE movie_id = ?",
-  ).bind(movieId).first();
+// Thumbnails live in an additive table (migration 0008). Until that migration is
+// applied every thumbnail helper degrades to "no thumbnail" instead of failing.
+async function listThumbIds(env, movieId = null) {
+  try {
+    const rows = movieId == null
+      ? await env.DB.prepare("SELECT movie_id FROM movie_poster_thumbs").all()
+      : await env.DB.prepare("SELECT movie_id FROM movie_poster_thumbs WHERE movie_id = ?").bind(movieId).all();
+    return new Set((rows.results || []).map((row) => row.movie_id));
+  } catch {
+    return new Set();
+  }
+}
+
+async function dropThumb(env, movieId) {
+  try { await env.DB.prepare("DELETE FROM movie_poster_thumbs WHERE movie_id = ?").bind(movieId).run(); } catch {}
+}
+
+async function uploadThumb(request, env, movieId) {
+  const movie = await env.DB.prepare("SELECT poster_path FROM movies WHERE id = ?").bind(movieId).first();
+  if (!movie) return json({ error: "Movie not found." }, 404);
+  if (movie.poster_path !== `/api/posters/${movieId}`) throw new ValidationError("Only stored posters get thumbnails.");
+  const contentType = (request.headers.get("content-type") || "").split(";")[0].toLowerCase();
+  if (!POSTER_TYPES.has(contentType)) throw new ValidationError("The thumbnail must be a JPEG, PNG, or WebP image.");
+  if (Number(request.headers.get("content-length") || 0) > MAX_THUMB_BYTES) throw new ValidationError("The thumbnail is too large.");
+  const image = await request.arrayBuffer();
+  if (!image.byteLength || image.byteLength > MAX_THUMB_BYTES) throw new ValidationError("The thumbnail is too large.");
+  try {
+    await env.DB.prepare(`
+      INSERT INTO movie_poster_thumbs (movie_id, content_type, image, updated_at) VALUES (?, ?, ?, ?)
+      ON CONFLICT(movie_id) DO UPDATE SET content_type = excluded.content_type,
+        image = excluded.image, updated_at = excluded.updated_at
+    `).bind(movieId, contentType, image, new Date().toISOString()).run();
+  } catch (error) {
+    if (/no such table/i.test(String(error?.message))) return json({ error: "Apply migration 0008 first." }, 503);
+    throw error;
+  }
+  return json({ thumb: true });
+}
+
+async function getPoster(env, movieId, url) {
+  let row = null;
+  if (url.searchParams.get("size") === "thumb") {
+    try {
+      row = await env.DB.prepare("SELECT content_type, image FROM movie_poster_thumbs WHERE movie_id = ?").bind(movieId).first();
+    } catch { row = null; }
+  }
+  row ||= await env.DB.prepare("SELECT content_type, image FROM movie_posters WHERE movie_id = ?").bind(movieId).first();
   if (!row) return json({ error: "Poster not found." }, 404);
   const bytes = row.image instanceof ArrayBuffer ? row.image : Uint8Array.from(row.image);
+  // Versioned URLs (?v=<movie.updated_at>) never change content, so the browser
+  // may keep them for a year; any poster write bumps the version.
+  const versioned = url.searchParams.has("v") && url.searchParams.get("v") !== "";
   return new Response(bytes, {
     headers: {
       "content-type": row.content_type,
-      "cache-control": "public, max-age=300",
+      "cache-control": versioned ? "private, max-age=31536000, immutable" : "private, max-age=300",
       "x-content-type-options": "nosniff",
     },
   });
@@ -737,18 +787,6 @@ async function getWatchHistory(env, movieId) {
   if (!movie) return json({ error: "Movie not found." }, 404);
   const events = await listViewingEvents(env, movieId);
   return json({ dates: events.map((event) => event.watchedAt), events });
-}
-
-async function resetProgress(env, movieId) {
-  const movie = await env.DB.prepare("SELECT id FROM movies WHERE id = ?").bind(movieId).first();
-  if (!movie) return json({ error: "Movie not found." }, 404);
-  await env.DB.batch([
-    env.DB.prepare("DELETE FROM rating_changes WHERE movie_id = ?").bind(movieId),
-    env.DB.prepare("DELETE FROM season_viewings WHERE movie_id = ?").bind(movieId),
-    env.DB.prepare("DELETE FROM watch_history WHERE movie_id = ?").bind(movieId),
-    env.DB.prepare("DELETE FROM movie_progress WHERE movie_id = ?").bind(movieId),
-  ]);
-  return json({ progress: mapProgress(null) });
 }
 
 async function listDismissedCatalogAlerts(env) {
@@ -846,7 +884,7 @@ async function updateMemberProgress(request, env, movieId, memberId) {
     throw new ValidationError("Invalid profile update.");
   }
   if ("rating" in input && input.rating !== null
-      && (!Number.isInteger(input.rating) || input.rating < 1 || input.rating > 5)) {
+      && !isValidRating(input.rating)) {
     throw new ValidationError("Rating must be 1–5 or null.");
   }
   if ("isFavorite" in input && typeof input.isFavorite !== "boolean") {
@@ -879,7 +917,7 @@ async function updateMemberProgress(request, env, movieId, memberId) {
 
 function validateViewingRating(rating) {
   if (rating == null || rating === "") return null;
-  if (!Number.isInteger(rating) || rating < 1 || rating > 5) throw new ValidationError("Viewing rating must be 1–5.");
+  if (!isValidRating(rating)) throw new ValidationError("Viewing rating must be 1–5 in half-star steps.");
   return rating;
 }
 function validateViewingDay(value) {
@@ -887,6 +925,7 @@ function validateViewingDay(value) {
       Number.isNaN(Date.parse(value)) || new Date(value).toISOString().slice(0,10) !== value) {
     throw new ValidationError("Invalid viewing date.");
   }
+  if (Date.parse(value) > Date.now() + 86_400_000) throw new ValidationError("Future viewing dates are not allowed.");
   return value;
 }
 async function refreshCurrentRating(env,movieId) {
@@ -1111,8 +1150,9 @@ async function addViewingEvent(request, env, movieId) {
   if (rating !== null) {
     await env.DB.prepare("UPDATE watch_history SET rating = ? WHERE id = ?").bind(rating,row.id).run();
   }
-  // Even an unrated latest viewing supersedes a previously rated older date.
-  await registerRating(env,movieId,rating,"watch",row.id);
+  // An unrated rewatch keeps the earlier score; a re-submitted date keeps its own rating.
+  if (rating !== null) await registerRating(env,movieId,rating,"watch",row.id);
+  else await refreshCurrentRating(env,movieId);
   await refreshViewingSummary(env, movieId);
   return json({ events: await listViewingEvents(env, movieId), movie: await getCatalogMovie(env, movieId) }, 201);
 }
@@ -1187,6 +1227,8 @@ async function restoreBackup(env, snapshot) {
     "DELETE FROM dismissed_catalog_alerts", "DELETE FROM rating_changes", "DELETE FROM season_viewings", "DELETE FROM series_cycles", "DELETE FROM watch_attendance", "DELETE FROM watch_history", "DELETE FROM member_progress",
     "DELETE FROM movie_progress", "DELETE FROM movie_posters", "DELETE FROM movies",
   ].map((sql) => env.DB.prepare(sql));
+  // Thumbnails are derived data: drop them (cascade would too) and let the app regenerate.
+  if ((await listThumbIds(env)).size) statements.unshift(env.DB.prepare("DELETE FROM movie_poster_thumbs"));
   for (const key of snapshot.dismissedCatalogAlerts || []) {
     statements.push(env.DB.prepare("INSERT INTO dismissed_catalog_alerts(alert_key) VALUES (?)").bind(key));
   }
@@ -1287,9 +1329,17 @@ async function handleApi(request, env) {
 
   if (url.pathname === "/api/session" && request.method === "POST") {
     if (!env.ACCESS_KEY) return json({ error: "The access key is not configured on the server." }, 503);
+    const ip = request.headers.get("cf-connecting-ip") || "unknown";
+    if (await loginBlocked(env, ip)) {
+      return json({ error: "Too many attempts. Try again in 15 minutes." }, 429, { "retry-after": "900" });
+    }
     const body = await readJson(request);
     const valid = typeof body.accessKey === "string" && await safeEqual(body.accessKey, env.ACCESS_KEY);
-    if (!valid) return json({ error: "Incorrect access key." }, 401);
+    if (!valid) {
+      await recordLoginFailure(env, ip);
+      return json({ error: "Incorrect access key." }, 401);
+    }
+    await clearLoginFailures(env, ip);
     const token = await expectedSession(env);
     return json({ authenticated: true }, 200, { "set-cookie": sessionCookie(token, request, 31_536_000) });
   }
@@ -1324,8 +1374,6 @@ async function handleApi(request, env) {
   const profileMatch = url.pathname.match(/^\/api\/profiles\/(\d+)$/);
   if (profileMatch && request.method === "PUT") return updateProfile(request, env, assertMemberId(profileMatch[1]));
 
-  const ratingMatch = url.pathname.match(/^\/api\/movies\/(\d+)\/rating$/);
-  if (ratingMatch && request.method === "PATCH") return updateSharedRating(request, env, Number(ratingMatch[1]));
   const personalMatch = url.pathname.match(/^\/api\/movies\/(\d+)\/member\/(\d+)$/);
   if (personalMatch && request.method === "PATCH") return updateMemberProgress(request, env, Number(personalMatch[1]), assertMemberId(personalMatch[2]));
 
@@ -1359,7 +1407,7 @@ async function handleApi(request, env) {
 
   const posterMatch = url.pathname.match(/^\/api\/posters\/(\d+)$/);
   if (posterMatch && request.method === "GET") {
-    return getPoster(env, Number(posterMatch[1]));
+    return getPoster(env, Number(posterMatch[1]), url);
   }
 
   if (url.pathname === "/api/export" && request.method === "GET") {
@@ -1388,13 +1436,9 @@ async function handleApi(request, env) {
   if (uploadPosterMatch && request.method === "POST") {
     return uploadPoster(request, env, Number(uploadPosterMatch[1]));
   }
-
-  const progressMatch = url.pathname.match(/^\/api\/movies\/(\d+)\/progress$/);
-  if (progressMatch && request.method === "PATCH") {
-    return updateProgress(request, env, Number(progressMatch[1]));
-  }
-  if (progressMatch && request.method === "DELETE") {
-    return resetProgress(env, Number(progressMatch[1]));
+  const uploadThumbMatch = url.pathname.match(/^\/api\/movies\/(\d+)\/poster\/thumb$/);
+  if (uploadThumbMatch && request.method === "POST") {
+    return uploadThumb(request, env, Number(uploadThumbMatch[1]));
   }
 
   return json({ error: "Not found." }, 404);
