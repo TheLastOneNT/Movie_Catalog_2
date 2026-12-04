@@ -42,24 +42,21 @@ test("backups accept half stars and series averages", () => {
   assert.throws(() => validateBackup(snapshot));
 });
 
-test("picker modes choose from the right shelf", () => {
+test("picker shelves: new, not seen for 2+ years, favourites above 4", () => {
   const now = Date.parse("2026-12-01T00:00:00Z");
-  const movie = (id, status, rating, last, flagged = false) => ({ id, flagged, progress: { status, rating, lastWatchedAt: last } });
+  const movie = (id, status, rating, last) => ({ id, progress: { status, rating, lastWatchedAt: last } });
   const movies = [
-    movie(1, "unwatched", null, null, true),
-    movie(2, "watched", 5, "2024-01-01T00:00:00Z"),
-    movie(3, "watched", 3, "2026-11-01T00:00:00Z"),
-    movie(4, "watched", 4, "2026-06-01T00:00:00Z", true),
+    movie(1, "unwatched", null, null),
+    movie(2, "watched", 5, "2023-01-01T00:00:00Z"),
+    movie(3, "watched", 4, "2025-06-01T00:00:00Z"),
+    movie(4, "watched", 4.5, "2026-06-01T00:00:00Z"),
+    movie(5, "watched", 4.3, null),
   ];
-  const ids = (mode) => pickerPool(movies, mode, { now, wantsToWatch: (m) => m.flagged }).map((m) => m.id);
-  assert.deepEqual(ids("any"), [1, 2, 3, 4]);
+  const ids = (mode) => pickerPool(movies, mode, { now }).map((m) => m.id);
+  assert.deepEqual(ids("any"), [1, 2, 3, 4, 5]);
   assert.deepEqual(ids("new"), [1]);
-  assert.deepEqual(ids("favorites"), [2, 4]);
-  assert.deepEqual(ids("forgotten"), [2]);
-  assert.deepEqual(ids("watchlist"), [1, 4]);
-  // A young library still offers its oldest viewings.
-  const young = movies.filter((m) => m.id !== 2);
-  assert.deepEqual(pickerPool(young, "forgotten", { now }).map((m) => m.id), [4]);
+  assert.deepEqual(ids("favorites"), [2, 4, 5]);
+  assert.deepEqual(ids("forgotten"), [2, 5]);
 });
 
 test("grid uses light previews, details keep the full poster", () => {

@@ -34,11 +34,14 @@ const cleanGenreLabel=(value)=>{
 
 
 const pickerLabels = {
-  any: ["Что угодно", "Anything"],
   new: ["Новое для нас", "New to us"],
   forgotten: ["Давно не смотрели", "Not seen in ages"],
   favorites: ["Любимое", "Favourites"],
-  watchlist: ["Хочу посмотреть", "Watchlist"],
+};
+const pickerHints = {
+  new: ["Ещё ни разу не смотрели", "Never watched yet"],
+  forgotten: ["Смотрели больше двух лет назад", "Last watched over two years ago"],
+  favorites: ["Оценка выше 4", "Rated above 4"],
 };
 
 function Icon({ name, size = 20, filled = false }) {
@@ -282,9 +285,12 @@ async function makePosterThumb(blob) {
     canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
     canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
     canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
-    for (const quality of [0.78, 0.65, 0.5]) {
-      const thumb = await new Promise((resolve) => canvas.toBlob(resolve, "image/webp", quality));
-      if (thumb && thumb.type === "image/webp" && thumb.size <= 190_000) return thumb;
+    // Safari cannot encode WebP (it silently returns PNG), so fall back to JPEG.
+    for (const type of ["image/webp", "image/jpeg"]) {
+      for (const quality of [0.78, 0.65, 0.5]) {
+        const thumb = await new Promise((resolve) => canvas.toBlob(resolve, type, quality));
+        if (thumb && thumb.type === type && thumb.size <= 190_000) return thumb;
+      }
     }
     return null;
   } finally {
@@ -297,7 +303,7 @@ async function uploadPosterThumb(movieId, blob) {
     const thumb = await makePosterThumb(blob);
     if (!thumb) return false;
     const response = await fetch(`/api/movies/${movieId}/poster/thumb`, {
-      method: "POST", credentials: "same-origin", headers: { "content-type": "image/webp" }, body: thumb,
+      method: "POST", credentials: "same-origin", headers: { "content-type": thumb.type }, body: thumb,
     });
     return response.ok;
   } catch {
@@ -456,7 +462,7 @@ function AddMovieModal({ labels, onClose, onCreate, initialMovie = null }) {
             {!initialMovie && <label>
               <span>{labels.addMovie.status}</span>
               <select value={form.status} onChange={(event) => update("status", event.target.value)}>
-                <option value="watchlist">{labels.family.watchlist}</option>
+                <option value="watchlist">{labels.catalog.unwatched}</option>
                 <option value="watched">{labels.catalog.watched}</option>
               </select>
             </label>}
@@ -1425,7 +1431,6 @@ export default function Home() {
     let result = movies.filter((movie) => {
       if (category !== "all" && movie.category !== category) return false;
       if (!matchesMovieQuery(movie, query, t.locale)) return false;
-      if (status === "watchlist" && movie.progress.status === "watched" && !personalFor(movie, activeMember).wantsToWatch) return false;
       if (!matchesGenreFilter(movie.genreIds, genre)) return false;
       if ((status === "watched" || status === "unwatched") && movie.progress.status !== status) return false;
       return true;
@@ -1451,7 +1456,7 @@ export default function Home() {
   }, [category, genre, movies, query, shuffleSeed, sort, sortDirection, status, t.locale]);
 
   const watchedCount = movies.filter((movie) => movie.progress.status === "watched").length;
-  const watchlistCount = movies.filter((movie) => movie.progress.status !== "watched" || personalFor(movie, activeMember).wantsToWatch).length;
+  const watchlistCount = movies.filter((movie) => movie.progress.status !== "watched").length;
   const ratedCount = movies.filter((movie) => movie.progress.rating).length;
   const missingThumbs = movies.filter((movie) => movie.poster?.startsWith("/api/posters/") && !movie.hasThumb);
   const generateMissingThumbs = async () => {
@@ -1468,13 +1473,21 @@ export default function Home() {
     }
     setThumbJob({ running: false, done, failed, total: queue.length });
     await loadCatalog();
+    return { failed, total: queue.length };
   };
   // Create missing grid previews quietly once per visit, so nobody has to press the button.
   const autoThumbsTried = useRef(false);
   useEffect(() => {
     if (autoThumbsTried.current || authState !== "authenticated" || syncState !== "synced" || !missingThumbs.length) return;
     autoThumbsTried.current = true;
-    generateMissingThumbs();
+    // If a device could not make previews, don't download every poster again on each visit.
+    const pausedUntil = Number(window.localStorage.getItem("movie-catalog-thumbs-paused-until") || 0);
+    if (Date.now() < pausedUntil) return;
+    generateMissingThumbs().then((result) => {
+      if (result && result.failed === result.total) {
+        window.localStorage.setItem("movie-catalog-thumbs-paused-until", String(Date.now() + 86_400_000));
+      }
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authState, syncState, missingThumbs.length]);
   const potentialDuplicatePairs = useMemo(() => findPotentialDuplicatePairs(movies), [movies]);
@@ -1508,7 +1521,7 @@ export default function Home() {
   const selected = movies.find((movie) => movie.id === selectedId) || null;
   const randomMode = randomIndex >= 0;
 
-  const pickerOptions = { wantsToWatch: (movie) => personalFor(movie, activeMember).wantsToWatch };
+  const pickerOptions = {};
   const pickerCandidates = pickerPool(filtered, pickerMode, pickerOptions);
   const getRandomId = (excludeId = null, pool = pickerCandidates) => {
     const remaining = pool.filter((movie) => !randomHistory.includes(movie.id));
@@ -1605,13 +1618,14 @@ export default function Home() {
         <div className="sectionIntro catalogIntro discoveryIntro">
           <h1>{language === "en" ? "What should we watch?" : "Что посмотрим?"}</h1>
           <div className="pickerBox">
-            <div className="pickerModes" role="radiogroup" aria-label={language === "en" ? "What to pick from" : "Из чего выбирать"}>
-              {PICKER_MODES.map((mode) => <button type="button" key={mode} role="radio" aria-checked={pickerMode === mode}
-                className={pickerMode === mode ? "active" : ""} onClick={() => { setPickerMode(mode); chooseRandom(mode); }}
+            <div className="pickerModes" role="group" aria-label={language === "en" ? "Pick from a shelf" : "Выбрать с полки"}>
+              {PICKER_MODES.filter((mode) => mode !== "any").map((mode) => <button type="button" key={mode}
+                title={pickerHints[mode][language === "en" ? 1 : 0]}
+                onClick={() => { setPickerMode(mode); chooseRandom(mode); }}
                 disabled={!pickerPool(filtered, mode, pickerOptions).length}>{pickerLabels[mode][language === "en" ? 1 : 0]}</button>)}
             </div>
-            <button type="button" className="catalogRandom" onClick={() => chooseRandom()} disabled={!pickerCandidates.length}>
-              <Icon name="shuffle" size={18} /> {pickerCandidates.length ? t.nav.random : (language === "en" ? "Nothing fits" : "Ничего не подходит")}
+            <button type="button" className="catalogRandom" onClick={() => { setPickerMode("any"); chooseRandom("any"); }} disabled={!filtered.length}>
+              <Icon name="shuffle" size={18} /> {t.nav.random}
             </button>
           </div>
         </div>
@@ -1626,7 +1640,6 @@ export default function Home() {
             <option value="all">{t.catalog.allStatuses}</option>
             <option value="watched">{t.catalog.watched}</option>
             <option value="unwatched">{t.catalog.unwatched}</option>
-            <option value="watchlist">{t.family.watchlist}</option>
           </select>
           <select value={genre} onChange={event=>setGenre(event.target.value)} aria-label={language==="en"?"Genre":"Жанр"}>
             <option value="all">{language==="en"?"All genres":"Все жанры"}</option>
@@ -1697,7 +1710,7 @@ export default function Home() {
               <div><strong>{movies.length}</strong><span>{language === "en" ? "In the collection" : "В коллекции"}</span></div>
               <div><strong>{watchedCount}</strong><span>{language === "en" ? "Watched" : "Просмотрено"}</span></div>
               <div><strong>{ratedCount}</strong><span>{language === "en" ? "Rated" : "С оценкой"}</span></div>
-              <div><strong>{watchlistCount}</strong><span>{language === "en" ? "Watchlist" : "Хочу посмотреть"}</span></div>
+              <div><strong>{watchlistCount}</strong><span>{language === "en" ? "Not watched yet" : "Не смотрели"}</span></div>
             </div>
             <section className="libraryMaintenance">
               <h3>{language==="en"?"Maintenance":"Обслуживание"}</h3>
@@ -1798,7 +1811,6 @@ export default function Home() {
                   ? (language === "en" ? "No rating yet" : "Пока без оценки")
                   : `★ ${formatRating(selected.progress.rating, language === "en" ? "en-US" : "ru-RU")}/5`}</span>
               </div>
-              <button type="button" className={personal(selected).wantsToWatch ? "watchlistButton active" : "watchlistButton"} onClick={() => updateMember(selected.id, { wantsToWatch: !personal(selected).wantsToWatch })}>{personal(selected).wantsToWatch ? t.family.inWatchlist : t.family.addWatchlist}</button>
 
               {selected.category === "series"
                 ? <>
