@@ -86,8 +86,6 @@ To enable optional movie/series search when adding a title, obtain an **API Read
 ## v6 — deployment checklist
 
 1. Export a JSON backup (footer) as usual.
-2. Apply the additive migration **before** merging: `npm run db:migrate:remote` (creates `movie_poster_thumbs` and `login_failures`; no existing table or row changes). The Worker degrades safely if it runs before the migration: no thumbnails and no login lock-out, nothing breaks.
-3. Merge to `main` (Cloudflare Workers Builds deploys automatically).
-4. Open ⓘ → Maintenance → "Create previews" once, so uploaded D1 posters get light grid copies. Static posters already ship with `public/posters/thumb/*.webp`.
+2. Merge to `main` (Cloudflare Workers Builds deploys automatically). Nothing else is required: the Worker creates the two additive v6 tables (`movie_poster_thumbs`, `login_failures`) on first use, and the app quietly creates grid previews for uploaded posters. Running `npm run db:migrate:remote` afterwards is still recommended so the migration log records 0008; it is idempotent.
 
 What changed for the household: half-star ratings (★4,5); the score of the latest *rated* viewing stays visible after an unrated rewatch; the picker can choose from new titles, long-unseen titles, favourites (★4+) or the watchlist; each open card has its own address (`?movie=ID`) and closes with the Back gesture.
