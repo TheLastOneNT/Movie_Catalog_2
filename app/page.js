@@ -1510,15 +1510,15 @@ export default function Home() {
 
   const pickerOptions = { wantsToWatch: (movie) => personalFor(movie, activeMember).wantsToWatch };
   const pickerCandidates = pickerPool(filtered, pickerMode, pickerOptions);
-  const getRandomId = (excludeId = null) => {
-    const pool = pickerCandidates;
+  const getRandomId = (excludeId = null, pool = pickerCandidates) => {
     const remaining = pool.filter((movie) => !randomHistory.includes(movie.id));
     const candidates = remaining.length ? remaining : pool.filter((movie) => movie.id !== excludeId);
     return candidates.length ? candidates[Math.floor(Math.random() * candidates.length)].id : null;
   };
 
-  const chooseRandom = () => {
-    const nextId = getRandomId(selectedId);
+  const chooseRandom = (mode = pickerMode) => {
+    const pool = pickerPool(filtered, mode, pickerOptions);
+    const nextId = getRandomId(selectedId, pool);
     if (nextId === null) return;
     setRandomHistory([nextId]);
     setRandomIndex(0);
@@ -1607,9 +1607,10 @@ export default function Home() {
           <div className="pickerBox">
             <div className="pickerModes" role="radiogroup" aria-label={language === "en" ? "What to pick from" : "Из чего выбирать"}>
               {PICKER_MODES.map((mode) => <button type="button" key={mode} role="radio" aria-checked={pickerMode === mode}
-                className={pickerMode === mode ? "active" : ""} onClick={() => setPickerMode(mode)}>{pickerLabels[mode][language === "en" ? 1 : 0]}</button>)}
+                className={pickerMode === mode ? "active" : ""} onClick={() => { setPickerMode(mode); chooseRandom(mode); }}
+                disabled={!pickerPool(filtered, mode, pickerOptions).length}>{pickerLabels[mode][language === "en" ? 1 : 0]}</button>)}
             </div>
-            <button type="button" className="catalogRandom" onClick={chooseRandom} disabled={!pickerCandidates.length}>
+            <button type="button" className="catalogRandom" onClick={() => chooseRandom()} disabled={!pickerCandidates.length}>
               <Icon name="shuffle" size={18} /> {pickerCandidates.length ? t.nav.random : (language === "en" ? "Nothing fits" : "Ничего не подходит")}
             </button>
           </div>
