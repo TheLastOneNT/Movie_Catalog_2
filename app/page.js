@@ -1469,6 +1469,14 @@ export default function Home() {
     setThumbJob({ running: false, done, failed, total: queue.length });
     await loadCatalog();
   };
+  // Create missing grid previews quietly once per visit, so nobody has to press the button.
+  const autoThumbsTried = useRef(false);
+  useEffect(() => {
+    if (autoThumbsTried.current || authState !== "authenticated" || syncState !== "synced" || !missingThumbs.length) return;
+    autoThumbsTried.current = true;
+    generateMissingThumbs();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authState, syncState, missingThumbs.length]);
   const potentialDuplicatePairs = useMemo(() => findPotentialDuplicatePairs(movies), [movies]);
   const visibleLibraryAlerts = libraryAlertsReady
     ? potentialDuplicatePairs.filter((pair) => !dismissedLibraryAlerts.includes(pair.key))

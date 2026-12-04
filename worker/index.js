@@ -74,7 +74,21 @@ async function loginBlocked(env, ip) {
     return Boolean(row && Date.now() - row.first_failed_at < LOGIN_WINDOW_MS && row.failures >= LOGIN_MAX_FAILURES);
   } catch { return false; }
 }
-async function recordLoginFailure(env, ip) {
+// Same statements as migrations/0008 (idempotent). Used only after a
+// "no such table" error, so the site works even if the migration was not run.
+async function ensureV6Tables(env) {
+  await env.DB.batch([
+    env.DB.prepare(`CREATE TABLE IF NOT EXISTS movie_poster_thumbs (
+      movie_id INTEGER PRIMARY KEY REFERENCES movies(id) ON DELETE CASCADE,
+      content_type TEXT NOT NULL, image BLOB NOT NULL,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)`),
+    env.DB.prepare(`CREATE TABLE IF NOT EXISTS login_failures (
+      ip TEXT PRIMARY KEY, failures INTEGER NOT NULL DEFAULT 0, first_failed_at INTEGER NOT NULL)`),
+  ]);
+}
+const missingTable = (error) => /no such table/i.test(String(error?.message));
+
+async function recordLoginFailure(env, ip, retried = false) {
   if (!env.DB) return;
   const now = Date.now();
   try {
@@ -86,7 +100,11 @@ async function recordLoginFailure(env, ip) {
     `).bind(ip, now, now, LOGIN_WINDOW_MS, now, LOGIN_WINDOW_MS, now).run();
     // Keep the table tiny: forget stale entries.
     await env.DB.prepare("DELETE FROM login_failures WHERE first_failed_at < ?").bind(now - 24 * 3_600_000).run();
-  } catch {}
+  } catch (error) {
+    if (!retried && missingTable(error)) {
+      try { await ensureV6Tables(env); await recordLoginFailure(env, ip, true); } catch {}
+    }
+  }
 }
 async function clearLoginFailures(env, ip) {
   if (!env.DB) return;
@@ -739,6 +757,9 @@ async function dropThumb(env, movieId) {
 }
 
 async function uploadThumb(request, env, movieId) {
+  return saveThumb(request, env, movieId);
+}
+async function saveThumb(request, env, movieId) {
   const movie = await env.DB.prepare("SELECT poster_path FROM movies WHERE id = ?").bind(movieId).first();
   if (!movie) return json({ error: "Movie not found." }, 404);
   if (movie.poster_path !== `/api/posters/${movieId}`) throw new ValidationError("Only stored posters get thumbnails.");
@@ -747,15 +768,17 @@ async function uploadThumb(request, env, movieId) {
   if (Number(request.headers.get("content-length") || 0) > MAX_THUMB_BYTES) throw new ValidationError("The thumbnail is too large.");
   const image = await request.arrayBuffer();
   if (!image.byteLength || image.byteLength > MAX_THUMB_BYTES) throw new ValidationError("The thumbnail is too large.");
-  try {
-    await env.DB.prepare(`
+  const insert = () => env.DB.prepare(`
       INSERT INTO movie_poster_thumbs (movie_id, content_type, image, updated_at) VALUES (?, ?, ?, ?)
       ON CONFLICT(movie_id) DO UPDATE SET content_type = excluded.content_type,
         image = excluded.image, updated_at = excluded.updated_at
     `).bind(movieId, contentType, image, new Date().toISOString()).run();
+  try {
+    await insert();
   } catch (error) {
-    if (/no such table/i.test(String(error?.message))) return json({ error: "Apply migration 0008 first." }, 503);
-    throw error;
+    if (!missingTable(error)) throw error;
+    await ensureV6Tables(env);
+    await insert();
   }
   return json({ thumb: true });
 }

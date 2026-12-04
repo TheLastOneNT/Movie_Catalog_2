@@ -77,6 +77,7 @@ test("migration 0008 is additive and the worker survives without it", () => {
   assert.match(migration, /CREATE TABLE IF NOT EXISTS movie_poster_thumbs/);
   assert.match(migration, /CREATE TABLE IF NOT EXISTS login_failures/);
   assert.match(worker, /async function loginBlocked[\s\S]*catch \{ return false; \}/);
+  assert.match(worker, /async function ensureV6Tables/);
   assert.match(worker, /return json\(\{ error: "Too many attempts\. Try again in 15 minutes\." \}, 429/);
 });
 
