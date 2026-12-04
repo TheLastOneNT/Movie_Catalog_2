@@ -1,3 +1,5 @@
+import { isValidRating } from "../lib/ratings.js";
+
 export const MOVIE_STATUSES = ["unwatched", "watched"];
 
 const STATUS_SET = new Set(MOVIE_STATUSES);
@@ -44,10 +46,10 @@ export function normalizeProgressPatch(input, current = {}, now = new Date()) {
   if (hasOwn(input, "rating")) {
     if (input.rating === null || input.rating === 0) {
       next.rating = null;
-    } else if (Number.isInteger(input.rating) && input.rating >= 1 && input.rating <= 5) {
+    } else if (isValidRating(input.rating)) {
       next.rating = input.rating;
     } else {
-      throw new ValidationError("The rating must be an integer from 1 to 5 or null.");
+      throw new ValidationError("The rating must be 1–5 in half-star steps, or null.");
     }
   }
 

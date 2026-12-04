@@ -20,7 +20,8 @@ test("manual genre binding changes no posters, film titles, history or ratings",
 });
 test("unresolved movie modal allows choosing a verified TMDB result explicitly",()=>{
   assert.match(page,/function TmdbGenreMatcher/);
-  assert.match(page,/!selected.tmdbId&&<TmdbGenreMatcher/);
+  assert.match(page,/!selected.tmdbId&&<details className="tmdbMatcherDetails">/);
+  assert.match(page,/<TmdbGenreMatcher key=\{selected.id\}/);
   assert.match(page,/window.confirm\(prompt\)/);
   assert.match(page,/\/tmdb-genres/);
   assert.match(page,/onMatched\(data.movie\)/);

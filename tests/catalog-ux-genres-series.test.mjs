@@ -41,7 +41,8 @@ test("watched series is supported with a real rated and dated season",()=>{
  assert.match(page,/seasonNumber: form.category==="series"/);
 });
 test("two useful states plus reversible year and rating sorting",()=>{
- assert.match(page,/const statusOrder = \["watched"\]/);
+ assert.match(page,/<option value="watched">/);
+ assert.match(page,/<option value="unwatched">/);
  assert.match(page,/status === "watchlist"/);
  assert.match(page,/<option value="year">/);
  assert.match(page,/setSortDirection\(current=>current==="desc"\?"asc":"desc"\)/);

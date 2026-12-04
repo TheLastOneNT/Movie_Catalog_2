@@ -1,4 +1,6 @@
 // Strict, versioned backups: validating the entire snapshot BEFORE the D1 transaction.
+import { isValidRating } from "../lib/ratings.js";
+
 export const MAX_BACKUP_BYTES = 30_000_000;
 const CATEGORIES = new Set(["movies", "series", "cartoons", "documentaries"]);
 const IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
@@ -8,7 +10,9 @@ export class BackupError extends Error {
 }
 function ensure(condition, message) { if (!condition) throw new BackupError(message); }
 function validString(value, max) { return typeof value === "string" && value.length <= max; }
-function validRating(value) { return value == null || (Number.isInteger(value) && value >= 1 && value <= 5); }
+// Recorded ratings use half-star steps; a series' displayed rating is an average.
+function validRating(value) { return value == null || isValidRating(value); }
+function validAverage(value) { return value == null || (typeof value === "number" && Number.isFinite(value) && value >= 1 && value <= 5); }
 function validDate(value) { return value == null || (typeof value === "string" && !Number.isNaN(Date.parse(value))); }
 function validId(value) { return Number.isSafeInteger(value) && value > 0; }
 
@@ -60,7 +64,7 @@ export function validateBackup(snapshot) {
       "Invalid movie genres.");
     const progress = movie.progress;
     ensure(progress && ["unwatched", "watched"].includes(progress.status), "Invalid viewing status.");
-    ensure(validRating(progress.rating) && typeof progress.isFavorite === "boolean" && validDate(progress.lastWatchedAt)
+    ensure(validAverage(progress.rating) && typeof progress.isFavorite === "boolean" && validDate(progress.lastWatchedAt)
       && validString(progress.notes, 5000), "Invalid shared progress.");
     ensure(movie.members && typeof movie.members === "object", "Missing personal movie data.");
     for (const [id, member] of Object.entries(movie.members)) {

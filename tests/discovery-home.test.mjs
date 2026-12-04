@@ -16,7 +16,7 @@ test("status dropdown retains only actionable filters",()=>{
  assert.match(page,/<option value="watchlist">/);
 });
 test("sort controls offer rating, year, and long unseen in reversible order",()=>{
- assert.match(page, /<option value="random">\{language === "en" \? "Default order" : "Обычный порядок"\}<\/option>/);
+ assert.match(page, /<option value="random">\{language === "en" \? "Default order" : "По порядку"\}<\/option>/);
  assert.match(page, /<option value="rating">\{language === "en" \? "By rating" : "По оценке"\}<\/option>/);
  assert.match(page, /<option value="oldest">\{language === "en" \? "Time since watched" : "Давно не смотрели"\}<\/option>/);
  assert.match(page,/<option value="year">/);
