@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { posterSrc } from "@/lib/posters";
 import { formatRating } from "@/lib/ratings";
-import { buildViewings, byDateDesc, buildSeasonSpans, spansInPeriod, spansOnDay, periodBounds, shiftAnchor, inPeriod, summarize, groupByDay, buckets, monthGrid } from "@/lib/viewing-stats";
+import { buildViewings, byDateAsc, byDateDesc, buildSeasonSpans, spansInPeriod, spansOnDay, periodBounds, shiftAnchor, inPeriod, summarize, groupByDay, buckets, monthGrid } from "@/lib/viewing-stats";
 
 const text = {
   ru: {
@@ -112,8 +112,8 @@ export default function ViewingStats({ movies, language, onClose, onOpenMovie, D
   const openSpans = (selectedDay ? spansOnDay(periodSpans, selectedDay) : periodSpans)
     .filter((span) => !span.finished || (selectedDay ? span.to !== selectedDay : span.to > bounds.to))
     .map((span) => ({ kind: "span", movieId: span.movieId, movie: span.movie, season: span.season, date: span.to, startedAt: span.from, rating: span.finished ? span.rating : null, span }));
-  const listed = [...(selectedDay ? (days.get(selectedDay) || []) : periodViewings), ...openSpans]
-    .sort(byDateDesc);
+  // Seasons still being watched are the most current thing: they go last.
+  const listed = [...[...(selectedDay ? (days.get(selectedDay) || []) : periodViewings)].sort(byDateAsc), ...openSpans.sort(byDateAsc)];
   const maxCount = chart ? Math.max(1, ...chart.items.map((item) => item.count)) : 1;
   const busiest = chart && chart.items.length > 1 ? chart.items.reduce((best, item) => (item.count > best.count ? item : best), chart.items[0]) : null;
 
@@ -154,6 +154,13 @@ export default function ViewingStats({ movies, language, onClose, onOpenMovie, D
     }
     if (item.kind === "series") return `${l.seriesDone} · ${range}`;
     return `${item.season} ${l.season} · ${range}`;
+  };
+  // What was watched that day, right in the cell: "С5 21–22" (season, episodes).
+  const episodeTag = (items) => {
+    const session = items.filter((item) => item.kind === "session").sort((a, b) => (b.id || 0) - (a.id || 0))[0];
+    if (session) return `${language === "en" ? "S" : "С"}${session.season} ${session.episodeFrom === session.episodeTo ? session.episodeFrom : `${session.episodeFrom}–${session.episodeTo}`}`;
+    const season = items.find((item) => item.kind === "season");
+    return season ? `${language === "en" ? "S" : "С"}${season.season} ✓` : "";
   };
   const formatDay = (day) => {
     const label = new Date(`${day}T12:00:00`).toLocaleDateString(locale, { weekday: "long", day: "numeric", month: "long" });
@@ -238,6 +245,7 @@ export default function ViewingStats({ movies, language, onClose, onOpenMovie, D
                     {first && <img src={posterSrc(first.movie, "thumb")} alt="" loading="lazy" />}
                     <span className="statsDayNumber">{Number(day.slice(8, 10))}</span>
                     {titles > 1 && <span className="statsDayCount">{titles}</span>}
+                    {episodeTag(items) && <span className="statsDayEpisodes">{episodeTag(items)}</span>}
                   </button>
                 );
               })}

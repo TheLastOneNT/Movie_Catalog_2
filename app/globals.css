@@ -1221,3 +1221,5 @@ html, body { overflow-x: hidden; overflow-x: clip; overscroll-behavior-x: none; 
 .tcSegmented button { min-width: 0; min-height: 40px; padding: 6px 4px; border: 0; border-radius: 10px; background: transparent; color: rgba(255,255,255,.7); font-size: 13px; line-height: 1.15; cursor: pointer; transition: background .15s, color .15s; }
 .tcSegmented button.on { background: #2b2a30; color: var(--gold-bright); box-shadow: 0 1px 3px rgba(0,0,0,.4); font-weight: 600; }
 .tcEarlier { display: block; margin: 0 auto 6px; }
+.statsDayEpisodes { position: absolute; z-index: 1; left: 2px; right: 2px; bottom: 3px; padding: 1px 2px; border-radius: 6px; background: rgba(12,11,14,.82); color: var(--gold-bright); font-size: 10px; font-weight: 700; line-height: 1.25; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.statsDay:has(.statsDayEpisodes) .statsDayCount { bottom: auto; top: 3px; }

@@ -129,3 +129,12 @@ test("episode sessions: own table created on demand, editable, in backups", asyn
   assert.match(worker, /"DELETE FROM episode_sessions", "DELETE FROM dismissed_catalog_alerts"/);
   assert.match(card, /run\(`\/sessions\/\$\{editing.id\}`, "PATCH"/);
 });
+
+test("stats list is oldest first and calendar cells name the episodes", async () => {
+  const { byDateAsc } = await import("../lib/viewing-stats.js");
+  const items = [{ date: "2026-12-13", kind: "film" }, { date: "2026-12-01", kind: "film" }];
+  assert.deepEqual(items.sort(byDateAsc).map((item) => item.date), ["2026-12-01", "2026-12-13"]);
+  const ui = await readFile(new URL("../app/viewing-stats.js", import.meta.url), "utf8");
+  assert.match(ui, /\]\.sort\(byDateAsc\), \.\.\.openSpans/);
+  assert.match(ui, /className="statsDayEpisodes"/);
+});
