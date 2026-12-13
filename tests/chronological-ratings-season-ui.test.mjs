@@ -44,7 +44,19 @@ test("one grouped series calendar selects a date range with fast year/month choi
   assert.doesNotMatch(page,/CompactDateField/);
 });
 
-test("series log uses steppers for season and episodes",()=>{
-  assert.match(card,/function Stepper/);
-  assert.match(card,/<Stepper value=\{form.season\}/);
+test("series log uses tap pickers for season and episodes",()=>{
+  assert.match(card,/function SeasonPicker/);
+  assert.match(card,/function EpisodePicker/);
+  assert.match(card,/<SeasonPicker en=\{en\} value=\{form.season\}/);
+  assert.doesNotMatch(card,/function Stepper/);
+});
+test("season end and series end are separate choices; series end is editable",()=>{
+  assert.match(card,/\["season", en \? "Season finale" : "Конец сезона"\]/);
+  assert.match(card,/\["series", en \? "Series finale" : "Конец сериала"\]/);
+  assert.match(card,/seriesFinished: form.outcome === "series"/);
+  assert.match(card,/\/journal\/finished\/\$\{editing.id\}`, "DELETE"/);
+});
+test("history reads oldest to newest",()=>{
+  assert.match(card,/String\(a.date \|\| ""\).localeCompare\(String\(b.date \|\| ""\)\)/);
+  assert.match(card,/timeline.slice\(-6\)/);
 });
