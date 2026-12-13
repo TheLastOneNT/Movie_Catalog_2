@@ -29,5 +29,5 @@ test("Catalog filters and genre tags use the same canonicalization",async()=>{
   const page=await readFile(new URL("../app/page.js",import.meta.url),"utf8");
   assert.match(page,/movies.flatMap\(movie=>normalizeGenreIds\(movie.genreIds\)\)/);
   assert.match(page,/matchesGenreFilter\(movie.genreIds, genre\)/);
-  assert.match(page,/normalizeGenreIds\(selected.genreIds\)\.map\(id=>/);
+  assert.match(page,/genres=\{normalizeGenreIds\(selected.genreIds\)\.map\(genreName\)\}/);
 });

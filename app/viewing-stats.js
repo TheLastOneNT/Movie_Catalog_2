@@ -22,7 +22,7 @@ const text = {
     categories: { movies: "Фильмы", series: "Сериалы", cartoons: "Мультфильмы", documentaries: "Документальные" },
     count: (n) => `${n} ${plural(n, ["просмотр", "просмотра", "просмотров"])}`,
     best: "Самый активный",
-    watching: "смотрим", stopped: "не досмотрели", spanLegend: "линия внизу — сериал смотрели в эти дни",
+    watching: "смотрим", stopped: "не досмотрели",
   },
   en: {
     title: "Viewing statistics", kicker: "Calendar", close: "Close",
@@ -40,7 +40,7 @@ const text = {
     categories: { movies: "Films", series: "Series", cartoons: "Cartoons", documentaries: "Documentaries" },
     count: (n) => `${n} ${n === 1 ? "viewing" : "viewings"}`,
     best: "Busiest",
-    watching: "watching now", stopped: "not finished", spanLegend: "the line below a day marks a series in progress",
+    watching: "watching now", stopped: "not finished",
   },
 };
 
@@ -226,30 +226,23 @@ export default function ViewingStats({ movies, language, onClose, onOpenMovie, D
               {monthGrid(monthAnchor).map((day, index) => {
                 if (!day) return <span key={`pad-${index}`} className="statsDay empty" aria-hidden="true" />;
                 const items = days.get(day) || [];
-                const daySpans = spansOnDay(spans, day);
                 const first = [...items].sort(byDateDesc)[0];
                 const titles = new Set(items.map((item) => item.movieId)).size;
                 const isToday = day === today();
                 return (
                   <button type="button" key={day} role="gridcell"
                     className={["statsDay", items.length ? "hasViews" : "", selectedDay === day ? "selected" : "", isToday ? "today" : ""].filter(Boolean).join(" ")}
-                    disabled={!items.length && !daySpans.length} onClick={() => pickDay(day)}
-                    aria-label={`${formatDay(day)}: ${l.count(items.filter((item) => item.kind === "film" || item.kind === "series").length)}${daySpans.length ? `, ${daySpans.map((span) => span.movie.title).join(", ")}` : ""}`}
-                    title={[...items.map((item) => item.movie.title), ...daySpans.filter((span) => span.to !== day || !span.finished).map((span) => `${span.movie.title} (${span.season} ${l.season})`)].join(", ")}>
+                    disabled={!items.length} onClick={() => pickDay(day)}
+                    aria-label={`${formatDay(day)}: ${[...new Set(items.map((item) => item.movie.title))].join(", ") || l.count(0)}`}
+                    title={[...new Set(items.map((item) => item.movie.title))].join(", ")}>
                     {first && <img src={posterSrc(first.movie, "thumb")} alt="" loading="lazy" />}
                     <span className="statsDayNumber">{Number(day.slice(8, 10))}</span>
                     {titles > 1 && <span className="statsDayCount">{titles}</span>}
-                    {daySpans.length > 0 && <span className="statsDaySpans" aria-hidden="true">
-                      {daySpans.slice(0, 3).map((span) => <i key={`${span.movieId}-${span.season}-${span.from}`}
-                        className={[span.from === day ? "start" : "", span.to === day ? "end" : "", span.ongoing ? "ongoing" : ""].filter(Boolean).join(" ")} />)}
-                    </span>}
                   </button>
                 );
               })}
             </div>
           )}
-
-          {mode === "month" && spansInPeriod(spans, bounds).length > 0 && <p className="statsLegend"><i aria-hidden="true" />{l.spanLegend}</p>}
 
           {chart && chart.items.length > 0 && (
             <figure className="statsChart">

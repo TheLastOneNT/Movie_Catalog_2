@@ -1,0 +1,416 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { formatRating } from "@/lib/ratings";
+
+// The title card: one compact screen per film or series.
+//  1. Hero: poster, title, year, genres, rating at a glance.
+//  2. One primary action: "Отметить просмотр" (film) or "Отметить серии" (series).
+//  3. History: every viewing is a row; tap a row to correct it in place.
+//  4. Rarely needed things (note, edit, genres, delete) live in collapsed sections.
+// Series: episodes are logged as sessions; seasons and the "series finished" state
+// follow from them on the server, so there are no "cycles" to manage by hand.
+
+const todayLocal = () => {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+};
+const day = (value) => (typeof value === "string" ? value.slice(0, 10) : "");
+
+function useApi(movieId, onMovieChanged) {
+  return useCallback(async (path, method = "GET", body) => {
+    const response = await fetch(`/api/movies/${movieId}${path}`, {
+      method, credentials: "same-origin", cache: "no-store",
+      headers: body ? { "content-type": "application/json" } : undefined,
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const error = new Error(data.error || "Request failed");
+      error.status = response.status;
+      throw error;
+    }
+    if (data.movie) onMovieChanged?.(data.movie);
+    if (method !== "GET") window.dispatchEvent(new Event("viewing-sessions-changed"));
+    return data;
+  }, [movieId, onMovieChanged]);
+}
+
+const Pencil = () => (
+  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+  </svg>
+);
+
+function Stepper({ value, onChange, min = 1, max = 999, label }) {
+  const set = (next) => onChange(Math.max(min, Math.min(max, next)));
+  return (
+    <div className="tcStepper" role="group" aria-label={label}>
+      <button type="button" onClick={() => set(Number(value || min) - 1)} disabled={Number(value) <= min} aria-label={`${label} −1`}>−</button>
+      <input type="number" inputMode="numeric" min={min} max={max} value={value} aria-label={label}
+        onChange={(event) => onChange(event.target.value === "" ? "" : Math.max(min, Math.min(max, Number(event.target.value) || min)))} />
+      <button type="button" onClick={() => set(Number(value || min) + 1)} disabled={Number(value) >= max} aria-label={`${label} +1`}>+</button>
+    </div>
+  );
+}
+
+function Toggle({ checked, onChange, children }) {
+  return (
+    <label className={checked ? "tcToggle on" : "tcToggle"}>
+      <input type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} />
+      <span className="tcToggleTrack" aria-hidden="true"><span /></span>
+      <span className="tcToggleText">{children}</span>
+    </label>
+  );
+}
+
+function ConfirmDelete({ en, onConfirm, busy }) {
+  const [armed, setArmed] = useState(false);
+  return armed
+    ? <button type="button" className="tcDanger armed" disabled={busy} onClick={onConfirm}>{en ? "Delete for sure" : "Точно удалить"}</button>
+    : <button type="button" className="tcDanger" onClick={() => setArmed(true)}>{en ? "Delete" : "Удалить"}</button>;
+}
+
+export default function TitleCard({ movie, language, ui, genres = [], onMovieChanged, onZoomPoster, onEdit, onDelete, note, onSaveNote, legacyNote, genreMatcher }) {
+  const en = language === "en";
+  const locale = en ? "en-US" : "ru-RU";
+  const { PosterImage } = ui;
+  const isSeries = movie.category === "series";
+  const [leadOpen, setLeadOpen] = useState(false);
+  const [noteDraft, setNoteDraft] = useState(note || "");
+  useEffect(() => { setNoteDraft(note || ""); }, [note, movie.id]);
+  const pretty = useCallback((value, withYear = true) => new Intl.DateTimeFormat(locale, withYear
+    ? { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }
+    : { day: "numeric", month: "short", timeZone: "UTC" }).format(new Date(`${day(value)}T12:00:00Z`)), [locale]);
+  const title = en && movie.titleEn ? movie.titleEn : movie.title;
+  const altTitle = en ? (movie.titleEn ? movie.title : "") : (movie.titleEn && movie.titleEn !== movie.title ? movie.titleEn : "");
+  const description = en ? movie.descriptionEn || movie.description : movie.description;
+  const categoryLabel = { movies: en ? "Film" : "Фильм", series: en ? "Series" : "Сериал", cartoons: en ? "Animation" : "Мультфильм", documentaries: en ? "Documentary" : "Документальный" }[movie.category];
+  const rating = movie.progress?.rating;
+
+  return (
+    <div className="titleCard">
+      <header className="tcHero">
+        <button type="button" className="tcPoster" onClick={onZoomPoster} aria-label={en ? "Enlarge poster" : "Увеличить постер"}>
+          <PosterImage movie={movie} size="thumb" alt="" />
+        </button>
+        <div className="tcHeroText">
+          <span className="tcKicker">{categoryLabel}{movie.releaseYear ? ` · ${movie.releaseYear}` : ""}</span>
+          <h2>{title}</h2>
+          {altTitle && <span className="tcAltTitle">{altTitle}</span>}
+          {genres.length > 0 && <span className="tcGenres">{genres.join(" · ")}</span>}
+          <div className={rating == null ? "tcRating empty" : "tcRating"} aria-live="polite">
+            {rating == null ? <span>{en ? "No rating yet" : "Без оценки"}</span> : <>
+              <strong>★ {formatRating(rating, locale)}</strong>
+              <small>{isSeries ? (en ? "avg of seasons" : "среднее по сезонам") : (en ? "our rating" : "наша оценка")}</small>
+            </>}
+          </div>
+        </div>
+      </header>
+      {description && (
+        <button type="button" className={leadOpen ? "tcLead open" : "tcLead"} onClick={() => setLeadOpen((value) => !value)} aria-expanded={leadOpen}>
+          <span>{description}</span>
+          {!leadOpen && <em>{en ? "more" : "ещё"}</em>}
+        </button>
+      )}
+
+      {isSeries
+        ? <SeriesJournal movie={movie} en={en} locale={locale} pretty={pretty} ui={ui} onMovieChanged={onMovieChanged} />
+        : <FilmJournal movie={movie} en={en} locale={locale} pretty={pretty} ui={ui} onMovieChanged={onMovieChanged} />}
+
+      <details className="tcMore">
+        <summary>
+          <span>{en ? "Note" : "Заметка"}</span>
+          <small>{note ? note.split("\n")[0] : (en ? "add" : "добавить")}</small>
+        </summary>
+        {legacyNote && <p className="tcMuted">{legacyNote}</p>}
+        <textarea value={noteDraft} onChange={(event) => setNoteDraft(event.target.value)} placeholder={en ? "What do you remember about it?" : "Что запомнилось после просмотра?"} />
+        <button type="button" className="tcPrimary" disabled={noteDraft === (note || "")} onClick={() => onSaveNote(noteDraft)}>{en ? "Save note" : "Сохранить заметку"}</button>
+      </details>
+      <details className="tcMore">
+        <summary><span>{en ? "More" : "Ещё"}</span><small>{en ? "edit, genres, delete" : "изменить, жанры, удалить"}</small></summary>
+        <div className="tcMoreActions">
+          <button type="button" onClick={onEdit}>{en ? "Edit title, poster, description" : "Изменить название, постер, описание"}</button>
+          {genreMatcher}
+          <button type="button" className="tcDanger" onClick={onDelete}>{en ? "Delete from collection" : "Удалить из коллекции"}</button>
+        </div>
+      </details>
+    </div>
+  );
+}
+
+// ---------- Films: quick "watched" + history rows ----------
+function FilmJournal({ movie, en, locale, pretty, ui, onMovieChanged }) {
+  const { Stars, DateField } = ui;
+  const api = useApi(movie.id, onMovieChanged);
+  const [events, setEvents] = useState(null);
+  const [date, setDate] = useState(todayLocal);
+  const [rating, setRating] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [editing, setEditing] = useState(null);
+  const [showAll, setShowAll] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    api("/history").then((data) => { if (!cancelled) setEvents(data.events || []); }).catch(() => { if (!cancelled) setEvents([]); });
+    return () => { cancelled = true; };
+  }, [movie.id]);
+  const record = async () => {
+    setBusy(true); setError("");
+    try {
+      const data = await api("/watches", "POST", { date, rating, viewers: [1] });
+      setEvents(data.events || []); setRating(null); setDate(todayLocal());
+    } catch { setError(en ? "Could not save. Check your connection." : "Не удалось сохранить. Проверьте соединение."); }
+    finally { setBusy(false); }
+  };
+  const saveEdit = async () => {
+    setBusy(true); setError("");
+    try {
+      const original = events.find((event) => event.id === editing.id);
+      let data = null;
+      if (day(original.watchedAt) !== editing.date) data = await api(`/watches/${editing.id}/date`, "PATCH", { date: editing.date });
+      if ((original.rating ?? null) !== (editing.rating ?? null)) data = await api(`/watches/${editing.id}/rating`, "PATCH", { rating: editing.rating ?? null });
+      if (data) setEvents(data.events || []);
+      setEditing(null);
+    } catch (problem) {
+      setError(problem.status === 409 ? (en ? "There is already a viewing on this date." : "На эту дату уже есть просмотр.") : (en ? "Could not save." : "Не удалось сохранить."));
+    } finally { setBusy(false); }
+  };
+  const remove = async (id) => {
+    setBusy(true);
+    try { const data = await api(`/watches/${id}`, "DELETE"); setEvents(data.events || []); setEditing(null); }
+    catch { setError(en ? "Could not delete." : "Не удалось удалить."); }
+    finally { setBusy(false); }
+  };
+  const list = events || [];
+  const visible = showAll ? list : list.slice(0, 4);
+  return <>
+    <section className="tcAction" aria-label={en ? "Mark as watched" : "Отметить просмотр"}>
+      <div className="tcActionGrid">
+        <DateField label={en ? "Viewing date" : "Дата просмотра"} value={date} language={en ? "en" : "ru"} max={todayLocal()} onChange={setDate} />
+        <button type="button" className="tcPrimary" onClick={record} disabled={busy || !date}>{busy ? "…" : (en ? "Watched" : "Посмотрели")}</button>
+      </div>
+      <div className="tcStarsRow"><span>{en ? "Rating" : "Оценка"}</span><Stars value={rating || 0} onChange={setRating} label={en ? "Viewing rating" : "Оценка просмотра"} locale={locale} /></div>
+      {error && <p className="tcError" role="alert">{error}</p>}
+    </section>
+    <section className="tcHistory">
+      <header><h3>{en ? "History" : "История"}</h3><span>{events == null ? "…" : list.length ? (en ? `${list.length} viewings` : `${list.length} ${plural(list.length, ["просмотр", "просмотра", "просмотров"])}`) : (en ? "not watched yet" : "ещё не смотрели")}</span></header>
+      <ul>
+        {visible.map((event) => editing?.id === event.id
+          ? <li key={event.id} className="tcEdit">
+              <DateField label={en ? "Viewing date" : "Дата просмотра"} value={editing.date} language={en ? "en" : "ru"} max={todayLocal()} onChange={(value) => setEditing((current) => ({ ...current, date: value }))} />
+              <div className="tcStarsRow"><span>{en ? "Rating" : "Оценка"}</span><Stars value={editing.rating || 0} onChange={(value) => setEditing((current) => ({ ...current, rating: value }))} label={en ? "Viewing rating" : "Оценка просмотра"} locale={locale} /></div>
+              <div className="tcEditActions">
+                <button type="button" className="tcPrimary" disabled={busy || !editing.date} onClick={saveEdit}>{en ? "Save" : "Сохранить"}</button>
+                <button type="button" onClick={() => setEditing(null)}>{en ? "Cancel" : "Отмена"}</button>
+                <ConfirmDelete en={en} busy={busy} onConfirm={() => remove(event.id)} />
+              </div>
+            </li>
+          : <li key={event.id}>
+              <button type="button" className="tcRow" onClick={() => { setError(""); setEditing({ id: event.id, date: day(event.watchedAt), rating: event.rating ?? null }); }}>
+                <strong>{pretty(event.watchedAt)}</strong>
+                <span>{event.rating != null ? `★ ${formatRating(event.rating, locale)}` : ""}</span>
+                <Pencil />
+              </button>
+            </li>)}
+      </ul>
+      {list.length > 4 && <button type="button" className="tcLink" onClick={() => setShowAll((value) => !value)}>{showAll ? (en ? "Show less" : "Свернуть") : (en ? `Show all (${list.length})` : `Показать все (${list.length})`)}</button>}
+    </section>
+  </>;
+}
+
+function plural(n, forms) {
+  const mod10 = n % 10, mod100 = n % 100;
+  if (mod10 === 1 && mod100 !== 11) return forms[0];
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return forms[1];
+  return forms[2];
+}
+
+// ---------- Series: log episodes, seasons strip, one timeline ----------
+function SeriesJournal({ movie, en, locale, pretty, ui, onMovieChanged }) {
+  const { Stars, DateField } = ui;
+  const api = useApi(movie.id, onMovieChanged);
+  const [journal, setJournal] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [form, setForm] = useState(null);
+  const [editing, setEditing] = useState(null); // {kind:'session'|'season'|'legacy', ...}
+  const [showAll, setShowAll] = useState(false);
+  const load = useCallback(() => api("/journal").then(setJournal).catch(() => setJournal({ sessions: [], seasons: [], cycles: [], legacy: [] })), [api]);
+  useEffect(() => { load(); }, [movie.id]);
+
+  const sessions = journal?.sessions || [];
+  const seasons = journal?.seasons || [];
+  const cycles = journal?.cycles || [];
+  const open = cycles.find((cycle) => cycle.outcome === "watching");
+  const lastCompleted = cycles.find((cycle) => cycle.outcome === "completed");
+
+  // Defaults continue where you stopped: next episode, or next season after a finished one.
+  const suggestion = useMemo(() => {
+    const last = sessions[0];
+    if (!last) {
+      const latestSeason = seasons[0];
+      if (latestSeason) return latestSeason.finishedAt ? { season: latestSeason.seasonNumber + 1, episode: 1 } : { season: latestSeason.seasonNumber, episode: 1 };
+      return { season: 1, episode: 1 };
+    }
+    const finished = seasons.some((entry) => entry.seasonNumber === last.season && entry.finishedAt && entry.finishedAt >= last.date);
+    return finished ? { season: last.season + 1, episode: 1 } : { season: last.season, episode: last.episodeTo + 1 };
+  }, [sessions, seasons]);
+  useEffect(() => {
+    if (journal) setForm({ date: todayLocal(), season: suggestion.season, episodeFrom: suggestion.episode, episodeTo: suggestion.episode, seasonFinished: false, rating: null, seriesFinished: false });
+  }, [journal, suggestion.season, suggestion.episode]);
+
+  const run = async (path, method, body, after) => {
+    setBusy(true); setError("");
+    try { const data = await api(path, method, body); if (data.seasons) setJournal(data); else await load(); after?.(); }
+    catch (problem) { setError(problem.message && /Season must|Episode must|last episode|end date/i.test(problem.message)
+      ? (en ? "Check the season and episode numbers." : "Проверьте номер сезона и серий: последняя серия не может быть раньше первой.")
+      : (en ? "Could not save. Try again." : "Не удалось сохранить. Попробуйте ещё раз.")); }
+    finally { setBusy(false); }
+  };
+  const logEpisodes = () => run("/journal/log", "POST", {
+    date: form.date, season: Number(form.season), episodeFrom: Number(form.episodeFrom), episodeTo: Number(form.episodeTo || form.episodeFrom),
+    seasonFinished: form.seasonFinished, rating: form.seasonFinished ? form.rating : null, seriesFinished: form.seasonFinished && form.seriesFinished,
+  });
+
+  // Status line under the hero.
+  const lastSession = sessions[0];
+  const status = open
+    ? (lastSession ? (en ? `Watching · S${lastSession.season}, ep. ${lastSession.episodeTo}` : `Смотрим · ${lastSession.season} сезон, ${lastSession.episodeTo} серия`) : (en ? "Watching" : "Смотрим"))
+    : lastCompleted ? (en ? `Finished ${pretty(lastCompleted.endedAt)}` : `Досмотрели ${pretty(lastCompleted.endedAt)}`) : (en ? "Not started yet" : "Ещё не начинали");
+
+  // Seasons strip: the latest entry of each season number.
+  const seasonChips = useMemo(() => {
+    const map = new Map();
+    for (const entry of seasons) if (!map.has(entry.seasonNumber)) map.set(entry.seasonNumber, entry);
+    return [...map.values()].sort((a, b) => a.seasonNumber - b.seasonNumber);
+  }, [seasons]);
+
+  // One timeline: sessions, finished seasons, finished series, and older records.
+  const timeline = useMemo(() => {
+    const rows = [
+      ...sessions.map((session) => ({ key: `s${session.id}`, kind: "session", date: session.date, data: session })),
+      ...seasons.filter((entry) => entry.finishedAt).map((entry) => ({ key: `v${entry.id}`, kind: "season", date: entry.finishedAt, data: entry })),
+      ...cycles.filter((cycle) => cycle.outcome === "completed" && cycle.endedAt).map((cycle) => ({ key: `c${cycle.id}`, kind: "series", date: cycle.endedAt, data: cycle })),
+      ...(journal?.legacy || []).map((event) => ({ key: `w${event.id}`, kind: "legacy", date: day(event.watchedAt), data: event })),
+    ];
+    const order = { series: 0, season: 1, session: 2, legacy: 3 };
+    return rows.sort((a, b) => b.date.localeCompare(a.date) || order[a.kind] - order[b.kind]);
+  }, [sessions, seasons, cycles, journal]);
+  const visible = showAll ? timeline : timeline.slice(0, 5);
+  const episodes = (session) => session.episodeFrom === session.episodeTo
+    ? (en ? `ep. ${session.episodeFrom}` : `${session.episodeFrom} серия`)
+    : (en ? `ep. ${session.episodeFrom}–${session.episodeTo}` : `серии ${session.episodeFrom}–${session.episodeTo}`);
+  const editSeason = (entry) => { setError(""); setEditing({ kind: "season", id: entry.id, season: entry.seasonNumber, startedAt: entry.startedAt, finishedAt: entry.finishedAt || "", rating: entry.rating ?? null }); };
+
+  const seasonEditor = editing?.kind === "season" && (
+    <div className="tcEdit">
+      <div className="tcFieldRow">
+        <label className="tcField"><span>{en ? "Season" : "Сезон"}</span><Stepper value={editing.season} max={200} label={en ? "Season" : "Сезон"} onChange={(value) => setEditing((current) => ({ ...current, season: value }))} /></label>
+      </div>
+      <div className="tcFieldRow two">
+        <label className="tcField"><span>{en ? "Started" : "Начали"}</span><DateField label={en ? "Started" : "Начали"} value={editing.startedAt} language={en ? "en" : "ru"} max={todayLocal()} onChange={(value) => setEditing((current) => ({ ...current, startedAt: value }))} /></label>
+        <label className="tcField"><span>{en ? "Finished" : "Закончили"}</span><DateField label={en ? "Finished" : "Закончили"} value={editing.finishedAt} language={en ? "en" : "ru"} max={todayLocal()} onChange={(value) => setEditing((current) => ({ ...current, finishedAt: value }))} /></label>
+      </div>
+      {editing.finishedAt
+        ? <div className="tcStarsRow"><span>{en ? "Season rating" : "Оценка сезона"}</span><Stars value={editing.rating || 0} onChange={(value) => setEditing((current) => ({ ...current, rating: value }))} label={en ? "Season rating" : "Оценка сезона"} locale={locale} /></div>
+        : <p className="tcMuted">{en ? "Still watching this season." : "Сезон ещё смотрим."}</p>}
+      {editing.finishedAt && <button type="button" className="tcLink" onClick={() => setEditing((current) => ({ ...current, finishedAt: "", rating: null }))}>{en ? "Not finished yet" : "Ещё не закончили"}</button>}
+      <div className="tcEditActions">
+        <button type="button" className="tcPrimary" disabled={busy || !editing.startedAt} onClick={() => run(`/journal/seasons/${editing.id}`, "PATCH",
+          { season: Number(editing.season), startedAt: editing.startedAt, finishedAt: editing.finishedAt || null, rating: editing.finishedAt ? editing.rating : null }, () => setEditing(null))}>{en ? "Save" : "Сохранить"}</button>
+        <button type="button" onClick={() => setEditing(null)}>{en ? "Cancel" : "Отмена"}</button>
+        <ConfirmDelete en={en} busy={busy} onConfirm={() => run(`/journal/seasons/${editing.id}`, "DELETE", null, () => setEditing(null))} />
+      </div>
+    </div>
+  );
+
+  if (!journal || !form) return <p className="tcMuted">{en ? "Loading…" : "Загрузка…"}</p>;
+  return <>
+    <div className="tcStatus">
+      <span className={open ? "dot live" : lastCompleted ? "dot done" : "dot"} aria-hidden="true" />
+      <span>{status}</span>
+      {!open && lastCompleted && <button type="button" className="tcLink" disabled={busy} onClick={() => run("/journal/reopen", "POST", {})}>{en ? "continue watching" : "смотрим дальше"}</button>}
+      {open && seasons.some((entry) => entry.finishedAt) && <button type="button" className="tcLink" disabled={busy} onClick={() => run("/journal/finish", "POST", { date: todayLocal() })}>{en ? "finished the series" : "досмотрели сериал"}</button>}
+    </div>
+
+    <section className="tcAction" aria-label={en ? "Log episodes" : "Отметить серии"}>
+      <h3>{en ? "Log episodes" : "Отметить серии"}</h3>
+      <DateField label={en ? "Date" : "Дата"} value={form.date} language={en ? "en" : "ru"} max={todayLocal()} onChange={(value) => setForm((current) => ({ ...current, date: value }))} />
+      <div className="tcFieldRow three">
+        <label className="tcField"><span>{en ? "Season" : "Сезон"}</span><Stepper value={form.season} max={200} label={en ? "Season" : "Сезон"} onChange={(value) => setForm((current) => ({ ...current, season: value }))} /></label>
+        <label className="tcField"><span>{en ? "From ep." : "С серии"}</span><Stepper value={form.episodeFrom} label={en ? "From episode" : "С серии"} onChange={(value) => setForm((current) => ({ ...current, episodeFrom: value, episodeTo: Number(current.episodeTo) < Number(value) ? value : current.episodeTo }))} /></label>
+        <label className="tcField"><span>{en ? "To ep." : "По серию"}</span><Stepper value={form.episodeTo} min={Number(form.episodeFrom) || 1} label={en ? "To episode" : "По серию"} onChange={(value) => setForm((current) => ({ ...current, episodeTo: value }))} /></label>
+      </div>
+      <Toggle checked={form.seasonFinished} onChange={(value) => setForm((current) => ({ ...current, seasonFinished: value, seriesFinished: value ? current.seriesFinished : false }))}>{en ? "That was the season finale" : "Это была последняя серия сезона"}</Toggle>
+      {form.seasonFinished && <>
+        <div className="tcStarsRow"><span>{en ? "Season rating" : "Оценка сезона"}</span><Stars value={form.rating || 0} onChange={(value) => setForm((current) => ({ ...current, rating: value }))} label={en ? "Season rating" : "Оценка сезона"} locale={locale} /></div>
+        <Toggle checked={form.seriesFinished} onChange={(value) => setForm((current) => ({ ...current, seriesFinished: value }))}>{en ? "And the whole series is finished" : "И сериал досмотрен полностью"}</Toggle>
+      </>}
+      {error && <p className="tcError" role="alert">{error}</p>}
+      <button type="button" className="tcPrimary wide" disabled={busy || !form.date || !form.season || !form.episodeFrom} onClick={logEpisodes}>{busy ? "…" : (en ? "Save" : "Сохранить")}</button>
+    </section>
+
+    {seasonChips.length > 0 && <section className="tcSeasons" aria-label={en ? "Seasons" : "Сезоны"}>
+      <header><h3>{en ? "Seasons" : "Сезоны"}</h3><span>{en ? "tap to edit" : "нажмите, чтобы изменить"}</span></header>
+      <div className="tcSeasonChips">
+        {seasonChips.map((entry) => <button type="button" key={entry.id} className={[entry.finishedAt ? "" : "live", editing?.kind === "season" && editing.id === entry.id ? "active" : ""].filter(Boolean).join(" ")} onClick={() => editSeason(entry)}>
+          <b>{entry.seasonNumber}</b>
+          <span>{entry.finishedAt ? (entry.rating != null ? `★ ${formatRating(entry.rating, locale)}` : "✓") : (en ? "now" : "смотрим")}</span>
+        </button>)}
+      </div>
+      {editing?.kind === "season" && seasonChips.some((entry) => entry.id === editing.id) && seasonEditor}
+    </section>}
+
+    <section className="tcHistory">
+      <header><h3>{en ? "History" : "История"}</h3><span>{timeline.length ? (en ? "tap a row to edit" : "нажмите на запись, чтобы изменить") : (en ? "nothing yet" : "пока пусто")}</span></header>
+      <ul>
+        {visible.map((row) => {
+          const isEditing = editing && ((editing.kind === "session" && row.kind === "session" && editing.id === row.data.id)
+            || (editing.kind === "legacy" && row.kind === "legacy" && editing.id === row.data.id)
+            || (editing.kind === "season" && row.kind === "season" && editing.id === row.data.id && !seasonChips.some((entry) => entry.id === editing.id)));
+          if (isEditing && editing.kind === "season") return <li key={row.key}>{seasonEditor}</li>;
+          if (isEditing && editing.kind === "session") return <li key={row.key} className="tcEdit">
+            <DateField label={en ? "Date" : "Дата"} value={editing.date} language={en ? "en" : "ru"} max={todayLocal()} onChange={(value) => setEditing((current) => ({ ...current, date: value }))} />
+            <div className="tcFieldRow three">
+              <label className="tcField"><span>{en ? "Season" : "Сезон"}</span><Stepper value={editing.season} max={200} label={en ? "Season" : "Сезон"} onChange={(value) => setEditing((current) => ({ ...current, season: value }))} /></label>
+              <label className="tcField"><span>{en ? "From ep." : "С серии"}</span><Stepper value={editing.episodeFrom} label={en ? "From episode" : "С серии"} onChange={(value) => setEditing((current) => ({ ...current, episodeFrom: value, episodeTo: Number(current.episodeTo) < Number(value) ? value : current.episodeTo }))} /></label>
+              <label className="tcField"><span>{en ? "To ep." : "По серию"}</span><Stepper value={editing.episodeTo} min={Number(editing.episodeFrom) || 1} label={en ? "To episode" : "По серию"} onChange={(value) => setEditing((current) => ({ ...current, episodeTo: value }))} /></label>
+            </div>
+            <div className="tcEditActions">
+              <button type="button" className="tcPrimary" disabled={busy} onClick={async () => {
+                await run(`/sessions/${editing.id}`, "PATCH", { date: editing.date, season: Number(editing.season), episodeFrom: Number(editing.episodeFrom), episodeTo: Number(editing.episodeTo) }, () => setEditing(null));
+              }}>{en ? "Save" : "Сохранить"}</button>
+              <button type="button" onClick={() => setEditing(null)}>{en ? "Cancel" : "Отмена"}</button>
+              <ConfirmDelete en={en} busy={busy} onConfirm={() => run(`/sessions/${editing.id}`, "DELETE", null, () => setEditing(null))} />
+            </div>
+          </li>;
+          if (isEditing && editing.kind === "legacy") return <li key={row.key} className="tcEdit">
+            <DateField label={en ? "Date" : "Дата"} value={editing.date} language={en ? "en" : "ru"} max={todayLocal()} onChange={(value) => setEditing((current) => ({ ...current, date: value }))} />
+            <div className="tcEditActions">
+              <button type="button" className="tcPrimary" disabled={busy} onClick={() => run(`/watches/${editing.id}/date`, "PATCH", { date: editing.date }, () => setEditing(null))}>{en ? "Save" : "Сохранить"}</button>
+              <button type="button" onClick={() => setEditing(null)}>{en ? "Cancel" : "Отмена"}</button>
+              <ConfirmDelete en={en} busy={busy} onConfirm={() => run(`/watches/${editing.id}`, "DELETE", null, () => setEditing(null))} />
+            </div>
+          </li>;
+          const open = () => {
+            setError("");
+            if (row.kind === "session") setEditing({ kind: "session", id: row.data.id, date: row.data.date, season: row.data.season, episodeFrom: row.data.episodeFrom, episodeTo: row.data.episodeTo });
+            else if (row.kind === "season") editSeason(row.data);
+            else if (row.kind === "legacy") setEditing({ kind: "legacy", id: row.data.id, date: day(row.data.watchedAt) });
+          };
+          const label = row.kind === "session" ? `${row.data.season} ${en ? "season" : "сезон"} · ${episodes(row.data)}`
+            : row.kind === "season" ? `${en ? "Season" : "Сезон"} ${row.data.seasonNumber} ${en ? "finished" : "закончен"}${row.data.rating != null ? ` · ★ ${formatRating(row.data.rating, locale)}` : ""}`
+            : row.kind === "series" ? (en ? "Series finished" : "Сериал досмотрен")
+            : (en ? "Viewing (older record)" : "Просмотр (старая запись)");
+          return <li key={row.key} className={`tcRowKind ${row.kind}`}>
+            {row.kind === "series"
+              ? <div className="tcRow static"><strong>{pretty(row.date)}</strong><span>{label}</span><i aria-hidden="true">✓</i></div>
+              : <button type="button" className="tcRow" onClick={open}><strong>{pretty(row.date)}</strong><span>{label}</span><Pencil /></button>}
+          </li>;
+        })}
+      </ul>
+      {timeline.length > 5 && <button type="button" className="tcLink" onClick={() => setShowAll((value) => !value)}>{showAll ? (en ? "Show less" : "Свернуть") : (en ? `Show all (${timeline.length})` : `Показать всё (${timeline.length})`)}</button>}
+    </section>
+  </>;
+}

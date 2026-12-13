@@ -22,7 +22,7 @@ test("new want-to-watch selection persists as household watchlist",()=>{
   assert.match(w,/member_progress\(movie_id,member_id,wants_to_watch\)/);
 });
 test("poster enlarges inside authenticated detail modal",()=>{
-  assert.match(p,/className="modalPosterZoom"/);
+  assert.match(p,/onZoomPoster=\{\(\)=>setZoomPoster/);
   assert.match(p,/className="posterLightbox"/);
   assert.match(c,/\.posterLightbox \{ position:fixed;/);
 });
