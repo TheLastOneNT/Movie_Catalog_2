@@ -34,3 +34,7 @@ test("v5 backup includes cycle separation and per-viewing ratings",()=>{
  assert.match(worker,/DELETE FROM season_viewings/);
  assert.match(backup,/\[3,4,5\]\.includes\(snapshot\.schemaVersion\)/);
 });
+test("episodes of an already finished season are filled in, not treated as a rewatch",()=>{
+ assert.match(worker,/Filling in episodes of a season that is already finished/);
+ assert.match(worker,/finished_at IS NOT NULL AND finished_at>=\?/);
+});
