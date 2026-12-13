@@ -38,3 +38,7 @@ test("episodes of an already finished season are filled in, not treated as a rew
  assert.match(worker,/Filling in episodes of a season that is already finished/);
  assert.match(worker,/finished_at IS NOT NULL AND finished_at>=\?/);
 });
+test("deleting episodes or a viewing can be undone",()=>{
+ assert.match(card,/function UndoBar/);
+ assert.match(card,/restore: \(\) => run\("\/sessions", "POST"/);
+});

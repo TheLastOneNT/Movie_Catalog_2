@@ -1223,3 +1223,5 @@ html, body { overflow-x: hidden; overflow-x: clip; overscroll-behavior-x: none; 
 .tcEarlier { display: block; margin: 0 auto 6px; }
 .statsDayEpisodes { position: absolute; z-index: 1; left: 2px; right: 2px; bottom: 3px; padding: 1px 2px; border-radius: 6px; background: rgba(12,11,14,.82); color: var(--gold-bright); font-size: 10px; font-weight: 700; line-height: 1.25; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
 .statsDay:has(.statsDayEpisodes) .statsDayCount { bottom: auto; top: 3px; }
+.tcUndo { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 6px 0 10px; padding: 10px 12px; border-radius: 12px; background: #2b2a30; color: rgba(255,255,255,.85); font-size: 14px; }
+.tcUndo button { flex: 0 0 auto; border: 0; background: transparent; color: var(--gold-bright); font-weight: 700; font-size: 14px; cursor: pointer; }
