@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Component, useCallback, useEffect, useMemo, useState } from "react";
 import { formatRating } from "@/lib/ratings";
 
 // The title card: one compact screen per film or series.
@@ -71,7 +71,25 @@ function ConfirmDelete({ en, onConfirm, busy }) {
     : <button type="button" className="tcDanger" onClick={() => setArmed(true)}>{en ? "Delete" : "Удалить"}</button>;
 }
 
-export default function TitleCard({ movie, language, ui, genres = [], onMovieChanged, onZoomPoster, onEdit, onDelete, note, onSaveNote, legacyNote, genreMatcher }) {
+// A bug in one card must never take down the whole app: show a small notice instead.
+class CardBoundary extends Component {
+  constructor(props) { super(props); this.state = { failed: false }; }
+  static getDerivedStateFromError() { return { failed: true }; }
+  componentDidCatch(error) { console.error("Title card failed", error); this.setState({ message: String(error?.message || error) }); }
+  render() {
+    if (!this.state.failed) return this.props.children;
+    const en = this.props.en;
+    return <div className="titleCard"><p className="tcError" role="alert">{en ? "This card could not be shown." : "Не получилось показать карточку."}</p>
+      {this.state.message && <p className="tcMuted">{this.state.message}</p>}
+      <button type="button" className="tcPrimary" onClick={() => this.setState({ failed: false })}>{en ? "Try again" : "Попробовать ещё раз"}</button></div>;
+  }
+}
+
+export default function TitleCard(props) {
+  return <CardBoundary en={props.language === "en"}><TitleCardBody {...props} /></CardBoundary>;
+}
+
+function TitleCardBody({ movie, language, ui, genres = [], onMovieChanged, onZoomPoster, onEdit, onDelete, note, onSaveNote, legacyNote, genreMatcher }) {
   const en = language === "en";
   const locale = en ? "en-US" : "ru-RU";
   const { PosterImage } = ui;
@@ -79,9 +97,14 @@ export default function TitleCard({ movie, language, ui, genres = [], onMovieCha
   const [leadOpen, setLeadOpen] = useState(false);
   const [noteDraft, setNoteDraft] = useState(note || "");
   useEffect(() => { setNoteDraft(note || ""); }, [note, movie.id]);
-  const pretty = useCallback((value, withYear = true) => new Intl.DateTimeFormat(locale, withYear
-    ? { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }
-    : { day: "numeric", month: "short", timeZone: "UTC" }).format(new Date(`${day(value)}T12:00:00Z`)), [locale]);
+  // Older records may have no date at all: never hand Intl an invalid Date (it throws).
+  const pretty = useCallback((value, withYear = true) => {
+    const parsed = /^\d{4}-\d{2}-\d{2}$/.test(day(value)) ? new Date(`${day(value)}T12:00:00Z`) : null;
+    if (!parsed || Number.isNaN(parsed.getTime())) return en ? "No date" : "Без даты";
+    return new Intl.DateTimeFormat(locale, withYear
+      ? { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }
+      : { day: "numeric", month: "short", timeZone: "UTC" }).format(parsed);
+  }, [locale, en]);
   const title = en && movie.titleEn ? movie.titleEn : movie.title;
   const altTitle = en ? (movie.titleEn ? movie.title : "") : (movie.titleEn && movie.titleEn !== movie.title ? movie.titleEn : "");
   const description = en ? movie.descriptionEn || movie.description : movie.description;
@@ -295,7 +318,7 @@ function SeriesJournal({ movie, en, locale, pretty, ui, onMovieChanged }) {
       ...(journal?.legacy || []).map((event) => ({ key: `w${event.id}`, kind: "legacy", date: day(event.watchedAt), data: event })),
     ];
     const order = { series: 0, season: 1, session: 2, legacy: 3 };
-    return rows.sort((a, b) => b.date.localeCompare(a.date) || order[a.kind] - order[b.kind]);
+    return rows.sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")) || order[a.kind] - order[b.kind]);
   }, [sessions, seasons, cycles, journal]);
   const visible = showAll ? timeline : timeline.slice(0, 5);
   const episodes = (session) => session.episodeFrom === session.episodeTo
