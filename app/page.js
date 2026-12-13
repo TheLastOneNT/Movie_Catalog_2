@@ -918,6 +918,117 @@ function WatchEventRow({ event, t, language, onRating, onDate, onRemove }) {
   </li>;
 }
 
+// Series viewing sessions: one evening = a day, a season and a range of episodes.
+// Each session is its own editable row, so a wrong date or episode count is
+// corrected in place instead of deleting and re-entering the whole history.
+function EpisodeSessions({ movie, language }) {
+  const en = language === "en";
+  const [sessions, setSessions] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [form, setForm] = useState(null); // { id|null, date, season, episodeFrom, episodeTo }
+  const [pendingDelete, setPendingDelete] = useState(null);
+  const call = async (path, options = {}) => {
+    const response = await fetch(`/api/movies/${movie.id}/sessions${path}`, { credentials: "same-origin", cache: "no-store",
+      ...options, headers: options.body ? { "content-type": "application/json" } : undefined });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || "Request failed");
+    setSessions(data.sessions || []);
+    // The statistics screen may be open underneath: let it reload.
+    window.dispatchEvent(new Event("viewing-sessions-changed"));
+  };
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    fetch(`/api/movies/${movie.id}/sessions`, { credentials: "same-origin", cache: "no-store" })
+      .then((response) => response.ok ? response.json() : { sessions: [] })
+      .then((data) => { if (!cancelled) setSessions(data.sessions || []); })
+      .catch(() => {})
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, [movie.id]);
+  const openNew = () => {
+    const last = sessions[0];
+    const next = last ? last.episodeTo + 1 : 1;
+    setError(""); setPendingDelete(null);
+    setForm({ id: null, date: todayLocal(), season: last?.season || 1, episodeFrom: next, episodeTo: next });
+  };
+  const openEdit = (session) => { setError(""); setPendingDelete(null); setForm({ ...session }); };
+  const submit = async (event) => {
+    event.preventDefault();
+    if (!form) return;
+    setSaving(true); setError("");
+    try {
+      const body = JSON.stringify({ date: form.date, season: Number(form.season), episodeFrom: Number(form.episodeFrom), episodeTo: Number(form.episodeTo) });
+      await call(form.id ? `/${form.id}` : "", { method: form.id ? "PATCH" : "POST", body });
+      setForm(null);
+    } catch {
+      setError(en ? "Check the date and episode numbers: the last episode must not be before the first." : "Проверьте дату и номера серий: последняя серия не может быть раньше первой.");
+    } finally { setSaving(false); }
+  };
+  const remove = async (id) => {
+    setSaving(true);
+    try { await call(`/${id}`, { method: "DELETE" }); setPendingDelete(null); setForm(null); }
+    catch { setError(en ? "Could not delete the session." : "Не удалось удалить сеанс."); }
+    finally { setSaving(false); }
+  };
+  const pretty = (day) => new Intl.DateTimeFormat(en ? "en-US" : "ru-RU", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }).format(new Date(`${day}T12:00:00Z`));
+  const episodesLabel = (session) => session.episodeFrom === session.episodeTo
+    ? (en ? `episode ${session.episodeFrom}` : `серия ${session.episodeFrom}`)
+    : (en ? `episodes ${session.episodeFrom}–${session.episodeTo}` : `серии ${session.episodeFrom}–${session.episodeTo}`);
+  const totalEpisodes = sessions.reduce((sum, session) => sum + session.episodeTo - session.episodeFrom + 1, 0);
+  const setField = (key) => (event) => {
+    const value = event.target.value === "" ? "" : Math.max(1, Math.min(999, Number(event.target.value) || 1));
+    setForm((current) => {
+      const next = { ...current, [key]: value };
+      if (key === "episodeFrom" && value !== "" && Number(next.episodeTo) < value) next.episodeTo = value;
+      return next;
+    });
+  };
+
+  return <section className="episodeSessions" aria-labelledby={`sessions-${movie.id}`}>
+    <div className="episodeSessionsHead">
+      <h3 id={`sessions-${movie.id}`}>{en ? "Viewing sessions" : "Сеансы просмотра"}</h3>
+      {sessions.length > 0 && <span>{en ? `${sessions.length} sessions · ${totalEpisodes} episodes` : `${sessions.length} ${sessions.length === 1 ? "сеанс" : sessions.length < 5 ? "сеанса" : "сеансов"} · ${totalEpisodes} сер.`}</span>}
+    </div>
+    <p className="episodeSessionsHint">{en ? "Record which episodes you watched on which day. Tap a session to change it."
+      : "Отмечайте, какие серии смотрели в какой день. Нажмите на сеанс, чтобы исправить."}</p>
+    {loading ? <p className="episodeSessionsHint">{en ? "Loading…" : "Загрузка…"}</p> : <ul className="episodeSessionList">
+      {sessions.map((session) => <li key={session.id} className={form?.id === session.id ? "active" : ""}>
+        <button type="button" className="episodeSessionRow" onClick={() => openEdit(session)} aria-label={`${pretty(session.date)}, ${en ? "season" : "сезон"} ${session.season}, ${episodesLabel(session)}. ${en ? "Edit" : "Изменить"}`}>
+          <strong>{pretty(session.date)}</strong>
+          <span>{en ? "S" : "С"}{session.season} · {episodesLabel(session)}</span>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" /></svg>
+        </button>
+      </li>)}
+    </ul>}
+    {form ? <form className="episodeSessionForm" onSubmit={submit} noValidate>
+      <h4>{form.id ? (en ? "Edit session" : "Изменить сеанс") : (en ? "New session" : "Новый сеанс")}</h4>
+      <label className="episodeField wide"><span>{en ? "Date" : "Дата"}</span>
+        <ViewingDateField label={en ? "Session date" : "Дата сеанса"} value={form.date} language={language} max={todayLocal()} onChange={(date) => setForm((current) => ({ ...current, date }))} />
+      </label>
+      <label className="episodeField"><span>{en ? "Season" : "Сезон"}</span>
+        <input type="number" inputMode="numeric" min="1" max="200" value={form.season} onChange={setField("season")} />
+      </label>
+      <label className="episodeField"><span>{en ? "From episode" : "С серии"}</span>
+        <input type="number" inputMode="numeric" min="1" max="999" value={form.episodeFrom} onChange={setField("episodeFrom")} />
+      </label>
+      <label className="episodeField"><span>{en ? "To episode" : "По серию"}</span>
+        <input type="number" inputMode="numeric" min="1" max="999" value={form.episodeTo} onChange={setField("episodeTo")} />
+      </label>
+      {error && <p className="formError" role="alert">{error}</p>}
+      <div className="episodeFormActions">
+        <button type="submit" className="primaryButton" disabled={saving || !form.date || !form.season || !form.episodeFrom || !form.episodeTo}>{saving ? "…" : (en ? "Save" : "Сохранить")}</button>
+        <button type="button" onClick={() => { setForm(null); setPendingDelete(null); setError(""); }}>{en ? "Cancel" : "Отмена"}</button>
+        {form.id && (pendingDelete === form.id
+          ? <button type="button" className="danger" disabled={saving} onClick={() => remove(form.id)}>{en ? "Delete for sure" : "Точно удалить"}</button>
+          : <button type="button" className="danger" onClick={() => setPendingDelete(form.id)}>{en ? "Delete" : "Удалить"}</button>)}
+      </div>
+    </form> : <button type="button" className="episodeSessionAdd" onClick={openNew} disabled={loading}>{en ? "+ Add session" : "+ Добавить сеанс"}</button>}
+  </section>;
+}
+
 export default function Home() {
   const [language, setLanguage] = useState("ru");
   const [catalogReady, setCatalogReady] = useState(false);
@@ -1882,6 +1993,7 @@ export default function Home() {
 
               {selected.category === "series"
                 ? <>
+                    <EpisodeSessions key={`sessions-${selected.id}`} movie={selected} language={language} />
                     <SeasonTracker key={selected.id} movie={selected} language={language} onMovieChanged={(movie) =>
                       setMovies((current) => current.map((item) => item.id === movie.id ? movie : item))} />
                     <button type="button" className="legacySeriesHistory" onClick={toggleHistory} aria-expanded={historyOpen}>

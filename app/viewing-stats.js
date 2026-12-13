@@ -3,14 +3,15 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { posterSrc } from "@/lib/posters";
 import { formatRating } from "@/lib/ratings";
-import { buildViewings, buildSeasonSpans, spansInPeriod, spansOnDay, periodBounds, shiftAnchor, inPeriod, summarize, groupByDay, buckets, monthGrid } from "@/lib/viewing-stats";
+import { buildViewings, byDateDesc, buildSeasonSpans, spansInPeriod, spansOnDay, periodBounds, shiftAnchor, inPeriod, summarize, groupByDay, buckets, monthGrid } from "@/lib/viewing-stats";
 
 const text = {
   ru: {
     title: "Статистика просмотров", kicker: "Календарь", close: "Закрыть",
     modes: { month: "Месяц", year: "Год", all: "Всё время", range: "Период" },
     from: "С", to: "По", prev: "Назад", next: "Вперёд",
-    total: "Просмотров", films: "Фильмов", seasons: "Сезонов", titles: "Разных названий", avg: "Средняя оценка",
+    total: "Просмотров", films: "Фильмов", seriesCount: "Сериалов", seasons: "Сезонов", episodes: "Серий", sessions: "Сеансов",
+    seriesDone: "сериал досмотрен", episodeOne: "серия", episodeMany: "серии", titles: "Разных названий", avg: "Средняя оценка",
     weekdays: ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"],
     months: ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь", "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"],
     monthsShort: ["янв", "фев", "мар", "апр", "май", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"],
@@ -27,7 +28,8 @@ const text = {
     title: "Viewing statistics", kicker: "Calendar", close: "Close",
     modes: { month: "Month", year: "Year", all: "All time", range: "Period" },
     from: "From", to: "To", prev: "Previous", next: "Next",
-    total: "Viewings", films: "Films", seasons: "Seasons", titles: "Different titles", avg: "Average rating",
+    total: "Viewings", films: "Films", seriesCount: "Series", seasons: "Seasons", episodes: "Episodes", sessions: "Sessions",
+    seriesDone: "series finished", episodeOne: "episode", episodeMany: "episodes", titles: "Different titles", avg: "Average rating",
     weekdays: ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"],
     months: ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"],
     monthsShort: ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"],
@@ -85,6 +87,12 @@ export default function ViewingStats({ movies, language, onClose, onOpenMovie, D
     return () => { cancelled = true; };
   }, [movies, reloadKey]);
 
+  useEffect(() => {
+    const reload = () => setReloadKey((value) => value + 1);
+    window.addEventListener("viewing-sessions-changed", reload);
+    return () => window.removeEventListener("viewing-sessions-changed", reload);
+  }, []);
+
   const moviesById = useMemo(() => new Map(movies.map((movie) => [movie.id, movie])), [movies]);
   const viewings = useMemo(() => (payload ? buildViewings(payload, moviesById) : []), [payload, moviesById]);
   const spans = useMemo(() => (payload ? buildSeasonSpans(payload, moviesById, today()) : []), [payload, moviesById]);
@@ -105,7 +113,7 @@ export default function ViewingStats({ movies, language, onClose, onOpenMovie, D
     .filter((span) => !span.finished || (selectedDay ? span.to !== selectedDay : span.to > bounds.to))
     .map((span) => ({ kind: "span", movieId: span.movieId, movie: span.movie, season: span.season, date: span.to, startedAt: span.from, rating: span.finished ? span.rating : null, span }));
   const listed = [...(selectedDay ? (days.get(selectedDay) || []) : periodViewings), ...openSpans]
-    .sort((a, b) => b.date.localeCompare(a.date));
+    .sort(byDateDesc);
   const maxCount = chart ? Math.max(1, ...chart.items.map((item) => item.count)) : 1;
   const busiest = chart && chart.items.length > 1 ? chart.items.reduce((best, item) => (item.count > best.count ? item : best), chart.items[0]) : null;
 
@@ -134,12 +142,17 @@ export default function ViewingStats({ movies, language, onClose, onOpenMovie, D
   const shortDate = (day, withYear = true) => new Date(`${day}T12:00:00`).toLocaleDateString(locale, withYear ? { day: "numeric", month: "short", year: "numeric" } : { day: "numeric", month: "short" });
   const itemMeta = (item) => {
     if (item.kind === "film") return shortDate(item.date);
+    if (item.kind === "session") {
+      const episodes = item.episodeFrom === item.episodeTo ? `${l.episodeOne} ${item.episodeFrom}` : `${l.episodeMany} ${item.episodeFrom}–${item.episodeTo}`;
+      return `${shortDate(item.date)} · ${item.season} ${l.season}, ${episodes}`;
+    }
     const range = item.startedAt && item.startedAt !== item.date
       ? `${shortDate(item.startedAt, item.startedAt.slice(0, 4) !== item.date.slice(0, 4))} – ${shortDate(item.date)}`
       : shortDate(item.date);
     if (item.kind === "span" && !item.span.finished) {
       return `${item.season} ${l.season} · ${item.span.ongoing ? `${l.watching} ${language === "en" ? "since" : "с"} ${shortDate(item.startedAt)}` : `${l.stopped}, ${range}`}`;
     }
+    if (item.kind === "series") return `${l.seriesDone} · ${range}`;
     return `${item.season} ${l.season} · ${range}`;
   };
   const formatDay = (day) => {
@@ -192,15 +205,18 @@ export default function ViewingStats({ movies, language, onClose, onOpenMovie, D
           <div className="statsTiles">
             <div className="statsTileMain"><strong>{stats.total}</strong><span>{l.total}</span></div>
             <div><strong>{stats.films}</strong><span>{l.films}</span></div>
-            <div><strong>{stats.seasons}</strong><span>{l.seasons}</span></div>
+            <div><strong>{stats.series}</strong><span>{l.seriesCount}</span></div>
             <div><strong>{stats.averageRating === null ? "—" : formatRating(stats.averageRating, locale)}</strong><span>{l.avg}</span></div>
           </div>
 
-          {stats.total > 0 && Object.keys(stats.byCategory).length > 1 && (
+          {(stats.seasons + stats.episodes > 0 || Object.keys(stats.byCategory).length > 1) && (
             <ul className="statsCategories">
-              {Object.entries(stats.byCategory).sort((a, b) => b[1] - a[1]).map(([category, count]) => (
+              {Object.keys(stats.byCategory).length > 1 && Object.entries(stats.byCategory).sort((a, b) => b[1] - a[1]).map(([category, count]) => (
                 <li key={category}><span>{l.categories[category] || category}</span><b>{count}</b></li>
               ))}
+              {stats.seasons > 0 && <li className="extra"><span>{l.seasons}</span><b>{stats.seasons}</b></li>}
+              {stats.episodes > 0 && <li className="extra"><span>{l.episodes}</span><b>{stats.episodes}</b></li>}
+              {stats.sessions > 0 && <li className="extra"><span>{l.sessions}</span><b>{stats.sessions}</b></li>}
             </ul>
           )}
 
@@ -211,17 +227,18 @@ export default function ViewingStats({ movies, language, onClose, onOpenMovie, D
                 if (!day) return <span key={`pad-${index}`} className="statsDay empty" aria-hidden="true" />;
                 const items = days.get(day) || [];
                 const daySpans = spansOnDay(spans, day);
-                const first = items[0];
+                const first = [...items].sort(byDateDesc)[0];
+                const titles = new Set(items.map((item) => item.movieId)).size;
                 const isToday = day === today();
                 return (
                   <button type="button" key={day} role="gridcell"
                     className={["statsDay", items.length ? "hasViews" : "", selectedDay === day ? "selected" : "", isToday ? "today" : ""].filter(Boolean).join(" ")}
                     disabled={!items.length && !daySpans.length} onClick={() => pickDay(day)}
-                    aria-label={`${formatDay(day)}: ${l.count(items.length)}${daySpans.length ? `, ${daySpans.map((span) => span.movie.title).join(", ")}` : ""}`}
+                    aria-label={`${formatDay(day)}: ${l.count(items.filter((item) => item.kind === "film" || item.kind === "series").length)}${daySpans.length ? `, ${daySpans.map((span) => span.movie.title).join(", ")}` : ""}`}
                     title={[...items.map((item) => item.movie.title), ...daySpans.filter((span) => span.to !== day || !span.finished).map((span) => `${span.movie.title} (${span.season} ${l.season})`)].join(", ")}>
                     {first && <img src={posterSrc(first.movie, "thumb")} alt="" loading="lazy" />}
                     <span className="statsDayNumber">{Number(day.slice(8, 10))}</span>
-                    {items.length > 1 && <span className="statsDayCount">{items.length}</span>}
+                    {titles > 1 && <span className="statsDayCount">{titles}</span>}
                     {daySpans.length > 0 && <span className="statsDaySpans" aria-hidden="true">
                       {daySpans.slice(0, 3).map((span) => <i key={`${span.movieId}-${span.season}-${span.from}`}
                         className={[span.from === day ? "start" : "", span.to === day ? "end" : "", span.ongoing ? "ongoing" : ""].filter(Boolean).join(" ")} />)}

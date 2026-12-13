@@ -1063,3 +1063,41 @@ img { display: block; max-width: 100%; }
 .statsRange .viewingDateField { height: 44px; }
 .statsBackdrop, .statsSheet { overflow-x: hidden; }
 .statsSheet { max-width: 100%; }
+.statsCategories li.extra { border-style: dashed; }
+
+/* Series viewing sessions (day + season + episode range), editable in place. */
+.episodeSessions { min-width: 0; margin: 0 0 18px; padding: 16px; border: 1px solid rgba(143,185,150,.28); border-radius: 8px; background: #0f1311; }
+.episodeSessionsHead { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.episodeSessionsHead h3 { margin: 0; font: 20px Georgia, serif; color: #f0ece5; }
+.episodeSessionsHead span { color: var(--green); font-size: 12px; }
+.episodeSessionsHint { margin: 6px 0 10px; color: var(--muted); font-size: 12px; line-height: 1.4; }
+.episodeSessionList { display: grid; gap: 0; max-height: 280px; margin: 0; padding: 0; overflow-y: auto; list-style: none; overscroll-behavior: contain; }
+.episodeSessionList li { min-width: 0; border-top: 1px solid var(--line); }
+.episodeSessionList li.active { background: rgba(143,185,150,.08); }
+.episodeSessionRow { display: grid; grid-template-columns: auto minmax(0,1fr) auto; align-items: center; gap: 10px; width: 100%; min-height: 46px; padding: 6px 4px; border: 0; background: transparent; color: #e9e2dc; text-align: left; cursor: pointer; }
+.episodeSessionRow strong { font-size: 13px; font-weight: 600; white-space: nowrap; }
+.episodeSessionRow span { min-width: 0; overflow: hidden; color: #c3c0bc; font-size: 13px; white-space: nowrap; text-overflow: ellipsis; }
+.episodeSessionRow svg { color: var(--green); opacity: .8; }
+.episodeSessionForm { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 10px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.episodeSessionForm h4 { grid-column: 1 / -1; margin: 0; color: #f0ece5; font-size: 14px; font-weight: 600; }
+.episodeField { display: grid; gap: 6px; min-width: 0; color: var(--muted); font-size: 12px; }
+.episodeField.wide { grid-column: 1 / -1; }
+.episodeField input[type="number"] { width: 100%; min-width: 0; height: 48px; padding: 0 10px; border: 1px solid #514843; border-radius: 6px; background: #141318; color: #e9e2dc; font: inherit; font-size: 16px; text-align: center; -moz-appearance: textfield; }
+.episodeField input[type="number"]::-webkit-inner-spin-button, .episodeField input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+.episodeSessionForm .formError { grid-column: 1 / -1; margin: 0 !important; }
+.episodeFormActions { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fit, minmax(90px, 1fr)); gap: 8px; }
+.episodeFormActions button { min-height: 44px; min-width: 0; padding: 0 10px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: #c3c0bc; font-size: 13px; cursor: pointer; }
+.episodeFormActions .primaryButton { border-color: var(--gold); background: var(--gold); color: #12100d; font-weight: 650; }
+.episodeFormActions .danger { border-color: rgba(218,122,116,.35); color: #e5a19b; }
+.episodeFormActions button:disabled { opacity: .5; }
+.episodeSessionAdd { width: 100%; min-height: 46px; margin-top: 10px; border: 1px dashed rgba(143,185,150,.5); border-radius: 6px; background: transparent; color: #bee3c2; font-size: 14px; cursor: pointer; }
+
+/* Phones: pages and every overlay scroll only vertically. On iOS an element with
+   overflow-y:auto also scrolls sideways when anything inside is 1px too wide,
+   so each vertical scroller clips the x axis and ignores horizontal pans. */
+html, body { overflow-x: hidden; overflow-x: clip; overscroll-behavior-x: none; }
+.modalBackdrop, .movieModal, .addMovieModal, .accessPage, .collectionInfoBackdrop, .collectionInfoDialog,
+.posterReviewBackdrop, .posterReviewDialog, .confirmBackdrop, .statsBackdrop, .statsSheet,
+.historyPanel ul, .tmdbMatches, .tmdbGenreMatcherResults, .episodeSessionList, .formBackdrop, .guideBackdrop {
+  overflow-x: hidden; overscroll-behavior-x: none; touch-action: pan-y pinch-zoom; max-width: 100%;
+}
