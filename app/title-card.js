@@ -93,6 +93,21 @@ function Segmented({ value, options, onChange, label }) {
   );
 }
 
+// After a delete, offer to bring the entry back for a while: nothing is lost by a slip.
+function useUndo() {
+  const [undo, setUndo] = useState(null);
+  useEffect(() => { if (!undo) return undefined; const timer = setTimeout(() => setUndo(null), 15000); return () => clearTimeout(timer); }, [undo]);
+  return [undo, setUndo];
+}
+function UndoBar({ undo, onDone, en }) {
+  const [busy, setBusy] = useState(false);
+  if (!undo) return null;
+  return <div className="tcUndo" role="status">
+    <span>{undo.text}</span>
+    <button type="button" disabled={busy} onClick={async () => { setBusy(true); try { await undo.restore(); onDone(); } finally { setBusy(false); } }}>{en ? "Undo" : "Вернуть"}</button>
+  </div>;
+}
+
 function ConfirmDelete({ en, onConfirm, busy }) {
   const [armed, setArmed] = useState(false);
   return armed
@@ -228,9 +243,16 @@ function FilmJournal({ movie, en, locale, pretty, ui, onMovieChanged }) {
       setError(problem.status === 409 ? (en ? "There is already a viewing on this date." : "На эту дату уже есть просмотр.") : (en ? "Could not save." : "Не удалось сохранить."));
     } finally { setBusy(false); }
   };
+  const [undo, setUndo] = useUndo();
   const remove = async (id) => {
     setBusy(true);
-    try { const data = await api(`/watches/${id}`, "DELETE"); setEvents(data.events || []); setEditing(null); }
+    const gone = (events || []).find((event) => event.id === id);
+    try {
+      const data = await api(`/watches/${id}`, "DELETE"); setEvents(data.events || []); setEditing(null);
+      if (gone && day(gone.watchedAt)) setUndo({ text: en ? "Viewing deleted" : "Просмотр удалён", restore: async () => {
+        const back = await api("/watches", "POST", { date: day(gone.watchedAt), rating: gone.rating ?? null, viewers: [1] }); setEvents(back.events || []);
+      } });
+    }
     catch { setError(en ? "Could not delete." : "Не удалось удалить."); }
     finally { setBusy(false); }
   };
@@ -246,6 +268,7 @@ function FilmJournal({ movie, en, locale, pretty, ui, onMovieChanged }) {
       {error && <p className="tcError" role="alert">{error}</p>}
     </section>
     <section className="tcHistory">
+      <UndoBar undo={undo} en={en} onDone={() => setUndo(null)} />
       <header><h3>{en ? "History" : "История"}</h3><span>{events == null ? "…" : list.length ? (en ? `${list.length} viewings` : `${list.length} ${plural(list.length, ["просмотр", "просмотра", "просмотров"])}`) : (en ? "not watched yet" : "ещё не смотрели")}</span></header>
       {list.length > 4 && <button type="button" className="tcLink tcEarlier" onClick={() => setShowAll((value) => !value)}>{showAll ? (en ? "Hide earlier" : "Скрыть ранние") : (en ? `Earlier viewings (${list.length - 4})` : `Ранние просмотры (${list.length - 4})`)}</button>}
       <ul>
@@ -288,6 +311,7 @@ function SeriesJournal({ movie, en, locale, pretty, ui, onMovieChanged }) {
   const [form, setForm] = useState(null);
   const [editing, setEditing] = useState(null); // {kind:'session'|'season'|'legacy', ...}
   const [showAll, setShowAll] = useState(false);
+  const [undo, setUndo] = useUndo();
   const load = useCallback(() => api("/journal").then(setJournal).catch(() => setJournal({ sessions: [], seasons: [], cycles: [], legacy: [] })), [api]);
   useEffect(() => { load(); }, [movie.id]);
 
@@ -438,6 +462,7 @@ function SeriesJournal({ movie, en, locale, pretty, ui, onMovieChanged }) {
     </section>}
 
     <section className="tcHistory">
+      <UndoBar undo={undo} en={en} onDone={() => setUndo(null)} />
       <header><h3>{en ? "History" : "История"}</h3><span>{timeline.length ? (en ? "tap a row to edit" : "нажмите на запись, чтобы изменить") : (en ? "nothing yet" : "пока пусто")}</span></header>
       {timeline.length > 6 && <button type="button" className="tcLink tcEarlier" onClick={() => setShowAll((value) => !value)}>{showAll ? (en ? "Hide earlier" : "Скрыть ранние") : (en ? `Earlier entries (${timeline.length - 6})` : `Ранние записи (${timeline.length - 6})`)}</button>}
       <ul>
@@ -457,7 +482,13 @@ function SeriesJournal({ movie, en, locale, pretty, ui, onMovieChanged }) {
                 await run(`/sessions/${editing.id}`, "PATCH", { date: editing.date, season: Number(editing.season), episodeFrom: Number(editing.episodeFrom), episodeTo: Number(editing.episodeTo) }, () => setEditing(null));
               }}>{en ? "Save" : "Сохранить"}</button>
               <button type="button" onClick={() => setEditing(null)}>{en ? "Cancel" : "Отмена"}</button>
-              <ConfirmDelete en={en} busy={busy} onConfirm={() => run(`/sessions/${editing.id}`, "DELETE", null, () => setEditing(null))} />
+              <ConfirmDelete en={en} busy={busy} onConfirm={() => {
+                const gone = sessions.find((session) => session.id === editing.id);
+                run(`/sessions/${editing.id}`, "DELETE", null, () => {
+                  setEditing(null);
+                  if (gone) setUndo({ text: en ? "Episodes deleted" : "Серии удалены", restore: () => run("/sessions", "POST", { date: gone.date, season: gone.season, episodeFrom: gone.episodeFrom, episodeTo: gone.episodeTo }) });
+                });
+              }} />
             </div>
           </li>;
           if (editing?.kind === "series" && row.kind === "series" && editing.id === row.data.id) return <li key={row.key} className="tcEdit">
@@ -474,7 +505,13 @@ function SeriesJournal({ movie, en, locale, pretty, ui, onMovieChanged }) {
             <div className="tcEditActions">
               <button type="button" className="tcPrimary" disabled={busy} onClick={() => run(`/watches/${editing.id}/date`, "PATCH", { date: editing.date }, () => setEditing(null))}>{en ? "Save" : "Сохранить"}</button>
               <button type="button" onClick={() => setEditing(null)}>{en ? "Cancel" : "Отмена"}</button>
-              <ConfirmDelete en={en} busy={busy} onConfirm={() => run(`/watches/${editing.id}`, "DELETE", null, () => setEditing(null))} />
+              <ConfirmDelete en={en} busy={busy} onConfirm={() => {
+                const gone = (journal?.legacy || []).find((event) => event.id === editing.id);
+                run(`/watches/${editing.id}`, "DELETE", null, () => {
+                  setEditing(null);
+                  if (gone && day(gone.watchedAt)) setUndo({ text: en ? "Viewing deleted" : "Просмотр удалён", restore: () => run("/watches", "POST", { date: day(gone.watchedAt), rating: gone.rating ?? null, viewers: [1] }) });
+                });
+              }} />
             </div>
           </li>;
           const open = () => {
