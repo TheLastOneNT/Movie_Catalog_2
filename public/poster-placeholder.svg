@@ -1,8 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 900" role="img" aria-label="Movie poster unavailable">
-<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#222127"/><stop offset="1" stop-color="#0e0e12"/></linearGradient><linearGradient id="gold" x1="0" x2="1" y1="0" y2="1"><stop stop-color="#e8c680"/><stop offset="1" stop-color="#96713d"/></linearGradient></defs>
-<rect width="600" height="900" fill="url(#bg)"/><rect x="35" y="35" width="530" height="830" rx="9" fill="none" stroke="#64553b" stroke-opacity=".6" stroke-width="3"/>
-<g transform="translate(300 368)" fill="none" stroke="url(#gold)" stroke-width="9"><rect x="-126" y="-96" width="252" height="196" rx="18"/><circle cx="-66" cy="-42" r="21"/><circle cx="0" cy="-42" r="21"/><circle cx="66" cy="-42" r="21"/><path d="M-124 23 H124 M-124 75 H124"/></g>
-<text x="300" y="603" text-anchor="middle" font-family="Georgia,serif" font-size="47" fill="#e4cfab">MOVIE CATALOG</text>
-<path d="M220 633h160" stroke="#96713d" stroke-width="2"/>
-<text x="300" y="689" text-anchor="middle" font-family="Arial,sans-serif" font-size="23" letter-spacing="3" fill="#aca4a0">NO ORIGINAL POSTER</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="600" viewBox="0 0 400 600">
+  <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#262636"/><stop offset="1" stop-color="#15151d"/></linearGradient></defs>
+  <rect width="400" height="600" fill="url(#g)"/>
+  <g transform="translate(140 240)" fill="none" stroke="#8b7bff" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" opacity="0.75">
+    <rect x="0" y="10" width="120" height="100" rx="16"/>
+    <path d="M30 10v100M90 10v100M0 40h30M90 40h30M0 80h30M90 80h30"/>
+  </g>
 </svg>

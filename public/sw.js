@@ -1,5 +1,5 @@
 /* Cache only public application files, NEVER private family API data or posters from /api. */
-const CACHE_NAME = "movie-catalog-shell-v4";
+const CACHE_NAME = "movie-catalog-shell-v5";
 const POSTER_CACHE = "movie-catalog-thumbs-v1";
 const POSTER_LIMIT = 400;
 const SHELL = ["/", "/app-icon-v2.png", "/icon-192.png", "/film-reel.png", "/poster-placeholder.svg", "/offline.html"];

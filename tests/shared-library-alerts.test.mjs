@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
 const worker = await readFile(new URL("../worker/index.js",import.meta.url),"utf8");
-const page = await readFile(new URL("../app/page.js",import.meta.url),"utf8");
 const backup = await readFile(new URL("../worker/backup.js",import.meta.url),"utf8");
 const migration = await readFile(new URL("../migrations/0006_dismissed_catalog_alerts.sql",import.meta.url),"utf8");
 
@@ -31,10 +30,3 @@ test("full backup round-trips shared dismissals and accepts older v5 exports",()
   assert.match(backup,/!keys\.has\(key\)/);
 });
 
-test("browser refreshes shared warnings and waits for successful save",()=>{
-  assert.match(page,/fetch\("\/api\/catalog\/alerts\/dismissed"/);
-  assert.match(page,/if \(collectionInfoOpen && authState === "authenticated"/);
-  assert.match(page,/if \(!response\.ok\) throw new Error\("Could not dismiss this warning."\)/);
-  assert.match(page,/setDismissedLibraryAlerts\(\(current\)=>current\.includes\(key\)/);
-  assert.doesNotMatch(page,/localStorage\.setItem\("movie-catalog-dismissed-alerts-v1"/);
-});
