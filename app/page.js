@@ -1004,6 +1004,34 @@ export default function Home() {
     });
   };
 
+  const saveEditedMovie = async (form, posterFile) => {
+    const movieId = editingMovie.id;
+    const response = await fetch(`/api/movies/${movieId}`, {
+      method: "PUT", credentials: "same-origin",
+      headers: { "content-type": "application/json" }, body: JSON.stringify(form),
+    });
+    if (!response.ok) {
+      const payload = await response.json().catch(() => ({}));
+      if (response.status === 409) {
+        throw new Error(language === "en"
+          ? `Already in your library: "${payload.duplicateTitle || form.title}". Choose a different title or year.`
+          : `Уже есть в коллекции: «${payload.duplicateTitle || form.title}». Выберите другое название или год.`);
+      }
+      throw new Error(payload.error || t.sync.error);
+    }
+    if (posterFile) {
+      const poster = await optimizePoster(posterFile);
+      const upload = await fetch(`/api/movies/${movieId}/poster`, {
+        method: "POST", credentials: "same-origin",
+        headers: { "content-type": poster.type || "image/webp" }, body: poster,
+      });
+      if (!upload.ok) throw new Error(t.sync.error);
+      await uploadPosterThumb(movieId, poster);
+    }
+    await loadCatalog();
+    setEditingMovie(null);
+  };
+
   const removeMovie = async (movieId) => {
     const response = await fetch(`/api/movies/${movieId}`, {
       method: "DELETE", credentials: "same-origin",
