@@ -135,6 +135,7 @@ test("stats list is oldest first and calendar cells name the episodes", async ()
   const items = [{ date: "2026-12-13", kind: "film" }, { date: "2026-12-01", kind: "film" }];
   assert.deepEqual(items.sort(byDateAsc).map((item) => item.date), ["2026-12-01", "2026-12-13"]);
   const ui = await readFile(new URL("../app/viewing-stats.js", import.meta.url), "utf8");
-  assert.match(ui, /\]\.sort\(byDateAsc\), \.\.\.openSpans/);
+  assert.match(ui, /\.sort\(byDateAsc\)\), \.\.\.openSpans/);
+  assert.match(ui, /function collapseSessions/);
   assert.match(ui, /className="statsDayEpisodes"/);
 });

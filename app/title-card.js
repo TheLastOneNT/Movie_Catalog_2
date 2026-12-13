@@ -369,6 +369,15 @@ function SeriesJournal({ movie, en, locale, pretty, ui, onMovieChanged }) {
     <div className="tcEdit">
       <div className="tcFieldLabel">{en ? "Season" : "Сезон"}</div>
       <SeasonPicker en={en} value={editing.season} known={knownSeasons} onChange={(season) => setEditing((current) => ({ ...current, season }))} />
+      <p className="tcMuted">{watchedIn(editing.season).length
+        ? (en ? `Episodes in the diary: ${watchedIn(editing.season).length}` : `Серий в дневнике: ${watchedIn(editing.season).length}`)
+        : (en ? "No episodes logged for this season yet." : "Серии этого сезона ещё не отмечены.")}
+        {" "}<button type="button" className="tcLink" onClick={() => {
+          const seen = watchedIn(editing.season); const next = seen.length ? Math.min(200, Math.max(...seen) + 1) : 1;
+          setForm((current) => ({ ...current, season: Number(editing.season), episodeFrom: next, episodeTo: next, outcome: "episodes", rating: null, date: editing.finishedAt || current.date }));
+          setEditing(null);
+          requestAnimationFrame(() => document.querySelector(".titleCard .tcAction")?.scrollIntoView({ behavior: "smooth", block: "start" }));
+        }}>{en ? "Add episodes" : "Добавить серии"}</button></p>
       <div className="tcFieldRow two">
         <label className="tcField"><span>{en ? "Started" : "Начали"}</span><DateField label={en ? "Started" : "Начали"} value={editing.startedAt} language={en ? "en" : "ru"} max={todayLocal()} onChange={(value) => setEditing((current) => ({ ...current, startedAt: value }))} /></label>
         <label className="tcField"><span>{en ? "Finished" : "Закончили"}</span><DateField label={en ? "Finished" : "Закончили"} value={editing.finishedAt} language={en ? "en" : "ru"} max={todayLocal()} onChange={(value) => setEditing((current) => ({ ...current, finishedAt: value }))} /></label>

@@ -191,6 +191,17 @@ async function logEpisodes(request, env, movieId) {
   await ensureSessionsTable(env);
   await env.DB.prepare(`INSERT INTO episode_sessions(movie_id, watched_on, season_number, episode_from, episode_to)
     VALUES (?,?,?,?,?)`).bind(movieId, value.date, value.season, value.from, value.to).run();
+  // Filling in episodes of a season that is already finished (on or before its
+  // finish date) only adds them to the diary: it is not a rewatch.
+  if (!seasonFinished) {
+    const past = await env.DB.prepare(`SELECT id, started_at AS startedAt FROM season_viewings
+      WHERE movie_id=? AND season_number=? AND finished_at IS NOT NULL AND finished_at>=?
+      ORDER BY finished_at ASC, id ASC LIMIT 1`).bind(movieId, value.season, value.date).first();
+    if (past) {
+      if (value.date < past.startedAt) await env.DB.prepare("UPDATE season_viewings SET started_at=? WHERE id=?").bind(value.date, past.id).run();
+      return journalResponse(env, movieId);
+    }
+  }
   const cycleId = await cycleForSeason(env, movieId, value.season, value.date);
   let entry = await env.DB.prepare(`SELECT id, started_at AS startedAt, finished_at AS finishedAt FROM season_viewings
     WHERE cycle_id=? AND season_number=? ORDER BY id DESC LIMIT 1`).bind(cycleId, value.season).first();

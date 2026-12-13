@@ -44,6 +44,27 @@ const text = {
   },
 };
 
+// Several sittings of one series on one day read as one line: "5 сезон, серии 3–8, 10".
+function collapseSessions(items) {
+  const out = []; const byKey = new Map();
+  for (const item of items) {
+    if (item.kind !== "session") { out.push(item); continue; }
+    const key = `${item.movieId}|${item.date}|${item.season}`;
+    let row = byKey.get(key);
+    if (!row) { row = { ...item, episodeSet: new Set() }; byKey.set(key, row); out.push(row); }
+    for (let episode = item.episodeFrom; episode <= item.episodeTo && episode <= 200; episode += 1) row.episodeSet.add(episode);
+  }
+  return out;
+}
+export function episodeRanges(set) {
+  const list = [...set].sort((a, b) => a - b); const parts = [];
+  for (let i = 0; i < list.length; i += 1) {
+    let j = i; while (j + 1 < list.length && list[j + 1] === list[j] + 1) j += 1;
+    parts.push(i === j ? `${list[i]}` : `${list[i]}–${list[j]}`); i = j;
+  }
+  return parts.join(", ");
+}
+
 function plural(n, forms) {
   const mod10 = n % 10, mod100 = n % 100;
   if (mod10 === 1 && mod100 !== 11) return forms[0];
@@ -113,7 +134,7 @@ export default function ViewingStats({ movies, language, onClose, onOpenMovie, D
     .filter((span) => !span.finished || (selectedDay ? span.to !== selectedDay : span.to > bounds.to))
     .map((span) => ({ kind: "span", movieId: span.movieId, movie: span.movie, season: span.season, date: span.to, startedAt: span.from, rating: span.finished ? span.rating : null, span }));
   // Seasons still being watched are the most current thing: they go last.
-  const listed = [...[...(selectedDay ? (days.get(selectedDay) || []) : periodViewings)].sort(byDateAsc), ...openSpans.sort(byDateAsc)];
+  const listed = [...collapseSessions([...(selectedDay ? (days.get(selectedDay) || []) : periodViewings)].sort(byDateAsc)), ...openSpans.sort(byDateAsc)];
   const maxCount = chart ? Math.max(1, ...chart.items.map((item) => item.count)) : 1;
   const busiest = chart && chart.items.length > 1 ? chart.items.reduce((best, item) => (item.count > best.count ? item : best), chart.items[0]) : null;
 
@@ -143,7 +164,8 @@ export default function ViewingStats({ movies, language, onClose, onOpenMovie, D
   const itemMeta = (item) => {
     if (item.kind === "film") return shortDate(item.date);
     if (item.kind === "session") {
-      const episodes = item.episodeFrom === item.episodeTo ? `${l.episodeOne} ${item.episodeFrom}` : `${l.episodeMany} ${item.episodeFrom}–${item.episodeTo}`;
+      const set = item.episodeSet || new Set([item.episodeFrom, item.episodeTo]);
+      const episodes = set.size === 1 ? `${l.episodeOne} ${[...set][0]}` : `${l.episodeMany} ${episodeRanges(set)}`;
       return `${shortDate(item.date)} · ${item.season} ${l.season}, ${episodes}`;
     }
     const range = item.startedAt && item.startedAt !== item.date
@@ -153,12 +175,24 @@ export default function ViewingStats({ movies, language, onClose, onOpenMovie, D
       return `${item.season} ${l.season} · ${item.span.ongoing ? `${l.watching} ${language === "en" ? "since" : "с"} ${shortDate(item.startedAt)}` : `${l.stopped}, ${range}`}`;
     }
     if (item.kind === "series") return `${l.seriesDone} · ${range}`;
-    return `${item.season} ${l.season} · ${range}`;
+    // A finished season also says how many of its episodes are in the diary.
+    const logged = new Set();
+    for (const entry of viewings) if (entry.kind === "session" && entry.movieId === item.movieId && entry.season === item.season)
+      for (let episode = entry.episodeFrom; episode <= entry.episodeTo && episode <= 200; episode += 1) logged.add(episode);
+    const episodesNote = logged.size ? ` · ${logged.size} ${language === "en" ? (logged.size === 1 ? "episode" : "episodes") : plural(logged.size, ["серия", "серии", "серий"])}` : "";
+    return `${item.season} ${l.season} · ${range}${episodesNote}`;
   };
   // What was watched that day, right in the cell: "С5 21–22" (season, episodes).
-  const episodeTag = (items) => {
-    const session = items.filter((item) => item.kind === "session").sort((a, b) => (b.id || 0) - (a.id || 0))[0];
-    if (session) return `${language === "en" ? "S" : "С"}${session.season} ${session.episodeFrom === session.episodeTo ? session.episodeFrom : `${session.episodeFrom}–${session.episodeTo}`}`;
+  const episodeTag = (items, movieId) => {
+    const own = items.filter((item) => item.kind === "session" && item.movieId === movieId);
+    const pool = own.length ? own : items.filter((item) => item.kind === "session");
+    const latest = [...pool].sort((a, b) => (b.id || 0) - (a.id || 0))[0];
+    if (latest) {
+      const set = new Set();
+      for (const item of pool) if (item.movieId === latest.movieId && item.season === latest.season)
+        for (let episode = item.episodeFrom; episode <= item.episodeTo && episode <= 200; episode += 1) set.add(episode);
+      return `${language === "en" ? "S" : "С"}${latest.season} ${episodeRanges(set)}`;
+    }
     const season = items.find((item) => item.kind === "season");
     return season ? `${language === "en" ? "S" : "С"}${season.season} ✓` : "";
   };
@@ -245,7 +279,7 @@ export default function ViewingStats({ movies, language, onClose, onOpenMovie, D
                     {first && <img src={posterSrc(first.movie, "thumb")} alt="" loading="lazy" />}
                     <span className="statsDayNumber">{Number(day.slice(8, 10))}</span>
                     {titles > 1 && <span className="statsDayCount">{titles}</span>}
-                    {episodeTag(items) && <span className="statsDayEpisodes">{episodeTag(items)}</span>}
+                    {first && episodeTag(items, first.movieId) && <span className="statsDayEpisodes">{episodeTag(items, first.movieId)}</span>}
                   </button>
                 );
               })}
