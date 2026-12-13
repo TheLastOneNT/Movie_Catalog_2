@@ -1338,6 +1338,17 @@ async function restoreBackup(env, snapshot) {
   return json({ restored: true, movies: snapshot.movies.length });
 }
 
+// Dated viewings for the statistics screen: film watches plus finished seasons.
+// Read-only and derived from existing tables, so no migration is required.
+async function listViewings(env) {
+  const [films, seasons] = await Promise.all([
+    env.DB.prepare("SELECT movie_id AS movieId, watched_at AS watchedAt, rating FROM watch_history ORDER BY watched_at DESC").all(),
+    env.DB.prepare(`SELECT movie_id AS movieId, season_number AS seasonNumber, finished_at AS finishedAt, rating
+      FROM season_viewings WHERE finished_at IS NOT NULL ORDER BY finished_at DESC`).all(),
+  ]);
+  return { films: films.results || [], seasons: seasons.results || [] };
+}
+
 async function handleApi(request, env) {
   const url = new URL(request.url);
   assertSameOrigin(request, url);
@@ -1379,6 +1390,7 @@ async function handleApi(request, env) {
   if (url.pathname === "/api/catalog" && request.method === "GET") {
     return json({ movies: await listCatalog(env), updatedAt: new Date().toISOString() });
   }
+  if (url.pathname === "/api/stats/viewings" && request.method === "GET") return json(await listViewings(env));
   if (url.pathname === "/api/profiles" && request.method === "GET") return json({ profiles: await listProfiles(env) });
   if (url.pathname === "/api/catalog/alerts/dismissed" && request.method === "GET")
     return json({keys:await listDismissedCatalogAlerts(env)});
