@@ -879,6 +879,45 @@ function SeasonTracker({ movie, language, onMovieChanged }) {
   </section>;
 }
 
+// One recorded viewing: its date can be corrected, its rating changed, or it can be removed.
+function WatchEventRow({ event, t, language, onRating, onDate, onRemove }) {
+  const en = language === "en";
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(event.watchedAt.slice(0, 10));
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const save = async () => {
+    if (draft === event.watchedAt.slice(0, 10)) { setEditing(false); return; }
+    setSaving(true); setError("");
+    const problem = await onDate(event.id, draft);
+    setSaving(false);
+    if (problem) setError(problem); else setEditing(false);
+  };
+  if (editing) return <li className="watchEvent editing">
+    <div className="watchEventEdit">
+      <ViewingDateField label={en ? "Viewing date" : "Дата просмотра"} value={draft} language={language} max={todayLocal()} onChange={setDraft} />
+      <div className="watchEventEditActions">
+        <button type="button" className="watchEventSave" onClick={save} disabled={saving || !draft}>{saving ? "…" : (en ? "Save" : "Сохранить")}</button>
+        <button type="button" className="watchEventCancel" onClick={() => { setEditing(false); setDraft(event.watchedAt.slice(0, 10)); setError(""); }}>{en ? "Cancel" : "Отмена"}</button>
+      </div>
+      {error && <p className="watchEventError" role="alert">{error}</p>}
+    </div>
+  </li>;
+  return <li className="watchEvent">
+    <div className="watchEventLine">
+      <button type="button" className="watchEventDate" onClick={() => setEditing(true)} aria-label={en ? "Change viewing date" : "Изменить дату просмотра"} title={en ? "Change date" : "Изменить дату"}>
+        <strong>{new Intl.DateTimeFormat(t.locale, { day: "numeric", month: "long", year: "numeric" }).format(new Date(event.watchedAt))}</strong>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" /></svg>
+      </button>
+      <select className="watchEventRatingSelect" aria-label={en ? "Viewing rating" : "Оценка просмотра"} value={event.rating ?? ""} onChange={(change) => onRating(event.id, change.target.value ? Number(change.target.value) : null)}>
+        <option value="">☆ —</option>
+        <RatingOptions locale={t.locale} />
+      </select>
+    </div>
+    <button type="button" className="watchEventRemove" onClick={() => onRemove(event.id)} aria-label={t.family.removeWatch}>{t.family.removeWatch}</button>
+  </li>;
+}
+
 export default function Home() {
   const [language, setLanguage] = useState("ru");
   const [catalogReady, setCatalogReady] = useState(false);
@@ -1248,6 +1287,28 @@ export default function Home() {
     } catch {
       await loadCatalog();
       setSyncState("error");
+    }
+  };
+  // Returns an error text for the row, or "" when the date was saved.
+  const updateWatchDate = async (eventId, date) => {
+    const en = language === "en";
+    setSyncState("saving");
+    try {
+      const response = await fetch(`/api/movies/${selectedId}/watches/${eventId}/date`, {
+        method:"PATCH",credentials:"same-origin",headers:{"content-type":"application/json"},
+        body:JSON.stringify({date}),
+      });
+      if (response.status === 409) { setSyncState("synced"); return en ? "There is already a viewing on this date." : "На эту дату уже есть просмотр."; }
+      if (!response.ok) throw new Error();
+      const data = await response.json();
+      setHistoryEvents(data.events);
+      setHistoryDates(data.events.map((event) => event.watchedAt));
+      setMovies((current)=>current.map((movie)=>movie.id === selectedId ? data.movie : movie));
+      setSyncState("synced");
+      return "";
+    } catch {
+      setSyncState("error");
+      return en ? "Could not save the date. Try again." : "Не удалось сохранить дату. Попробуйте ещё раз.";
     }
   };
   const removeWatch = async (eventId) => {
@@ -1705,7 +1766,7 @@ export default function Home() {
         </div>
       </footer>
 
-      {statsOpen && <ViewingStats movies={movies} language={language} onClose={() => setStatsOpen(false)} onOpenMovie={openMovie} />}
+      {statsOpen && <ViewingStats movies={movies} language={language} DateField={ViewingDateField} onClose={() => setStatsOpen(false)} onOpenMovie={openMovie} />}
 
       {collectionInfoOpen && (
         <div className="collectionInfoBackdrop" role="presentation" onMouseDown={() => setCollectionInfoOpen(false)}>
@@ -1828,15 +1889,8 @@ export default function Home() {
                     </button>
                     {historyOpen && <div className="historyPanel">
                       {historyLoading ? <p>…</p> : historyEvents.length ? <ul>
-                        {historyEvents.map((event)=><li key={event.id} className="watchEvent">
-<div className="watchEventLine"><strong>{new Intl.DateTimeFormat(t.locale,{day:"numeric",month:"long",year:"numeric"}).format(new Date(event.watchedAt))}</strong>
-                            <select className="watchEventRatingSelect" aria-label={language === "en" ? "Viewing rating" : "Оценка просмотра"} value={event.rating ?? ""} onChange={(change)=>updateWatchRating(event.id,change.target.value ? Number(change.target.value) : null)}>
-                              <option value="">☆ —</option>
-                              <RatingOptions locale={t.locale} />
-                            </select>
-                          </div>
-                          <button type="button" onClick={()=>setConfirmDelete({kind:"watch",id:event.id})}>{t.family.removeWatch}</button>
-                        </li>)}
+                        {historyEvents.map((event)=><WatchEventRow key={event.id} event={event} t={t} language={language}
+                          onRating={updateWatchRating} onDate={updateWatchDate} onRemove={(id)=>setConfirmDelete({kind:"watch",id})} />)}
                       </ul> : <p>{t.modal.historyEmpty}</p>}
                     </div>}
                   </>
@@ -1858,15 +1912,8 @@ export default function Home() {
                   {historyOpen && <div className="historyPanel">
                     <span>{t.modal.history}</span>
                     {historyLoading ? <p>{t.modal.historyLoading}</p> : historyEvents.length ? <ul>
-                      {historyEvents.map((event) => <li key={event.id} className="watchEvent">
-<div className="watchEventLine"><strong>{new Intl.DateTimeFormat(t.locale, {day:"numeric",month:"long",year:"numeric"}).format(new Date(event.watchedAt))}</strong>
-                            <select className="watchEventRatingSelect" aria-label={language === "en" ? "Viewing rating" : "Оценка просмотра"} value={event.rating ?? ""} onChange={(change)=>updateWatchRating(event.id,change.target.value ? Number(change.target.value) : null)}>
-                              <option value="">☆ —</option>
-                              <RatingOptions locale={t.locale} />
-                            </select>
-                          </div>
-                        <button type="button" onClick={() => setConfirmDelete({kind:"watch",id:event.id})} aria-label={t.family.removeWatch}>{t.family.removeWatch}</button>
-                      </li>)}
+                      {historyEvents.map((event)=><WatchEventRow key={event.id} event={event} t={t} language={language}
+                          onRating={updateWatchRating} onDate={updateWatchDate} onRemove={(id)=>setConfirmDelete({kind:"watch",id})} />)}
                     </ul> : <p>{t.modal.historyEmpty}</p>}
                   </div>}
                 </>

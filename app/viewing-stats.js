@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { posterSrc } from "@/lib/posters";
 import { formatRating } from "@/lib/ratings";
-import { buildViewings, periodBounds, shiftAnchor, inPeriod, summarize, groupByDay, buckets, monthGrid } from "@/lib/viewing-stats";
+import { buildViewings, buildSeasonSpans, spansInPeriod, spansOnDay, periodBounds, shiftAnchor, inPeriod, summarize, groupByDay, buckets, monthGrid } from "@/lib/viewing-stats";
 
 const text = {
   ru: {
@@ -21,6 +21,7 @@ const text = {
     categories: { movies: "Фильмы", series: "Сериалы", cartoons: "Мультфильмы", documentaries: "Документальные" },
     count: (n) => `${n} ${plural(n, ["просмотр", "просмотра", "просмотров"])}`,
     best: "Самый активный",
+    watching: "смотрим", stopped: "не досмотрели", spanLegend: "линия внизу — сериал смотрели в эти дни",
   },
   en: {
     title: "Viewing statistics", kicker: "Calendar", close: "Close",
@@ -37,6 +38,7 @@ const text = {
     categories: { movies: "Films", series: "Series", cartoons: "Cartoons", documentaries: "Documentaries" },
     count: (n) => `${n} ${n === 1 ? "viewing" : "viewings"}`,
     best: "Busiest",
+    watching: "watching now", stopped: "not finished", spanLegend: "the line below a day marks a series in progress",
   },
 };
 
@@ -58,7 +60,8 @@ const Chevron = ({ flip = false }) => (
   </svg>
 );
 
-export default function ViewingStats({ movies, language, onClose, onOpenMovie, hidden = false }) {
+// DateField is the page's overflow-safe date input (see ViewingDateField in page.js).
+export default function ViewingStats({ movies, language, onClose, onOpenMovie, DateField }) {
   const l = text[language === "en" ? "en" : "ru"];
   const locale = language === "en" ? "en-US" : "ru-RU";
   const [payload, setPayload] = useState(null);
@@ -84,6 +87,7 @@ export default function ViewingStats({ movies, language, onClose, onOpenMovie, h
 
   const moviesById = useMemo(() => new Map(movies.map((movie) => [movie.id, movie])), [movies]);
   const viewings = useMemo(() => (payload ? buildViewings(payload, moviesById) : []), [payload, moviesById]);
+  const spans = useMemo(() => (payload ? buildSeasonSpans(payload, moviesById, today()) : []), [payload, moviesById]);
   const undated = useMemo(() => {
     if (!payload) return 0;
     const dated = new Set(viewings.map((item) => item.movieId));
@@ -95,7 +99,13 @@ export default function ViewingStats({ movies, language, onClose, onOpenMovie, h
   const stats = summarize(periodViewings);
   const chart = mode === "month" ? null : buckets(periodViewings, mode, bounds);
   const days = groupByDay(periodViewings);
-  const listed = selectedDay ? (days.get(selectedDay) || []) : periodViewings;
+  const periodSpans = spansInPeriod(spans, bounds);
+  // Seasons still in progress (or abandoned) have no finish date: list them as spans.
+  const openSpans = (selectedDay ? spansOnDay(periodSpans, selectedDay) : periodSpans)
+    .filter((span) => !span.finished || (selectedDay ? span.to !== selectedDay : span.to > bounds.to))
+    .map((span) => ({ kind: "span", movieId: span.movieId, movie: span.movie, season: span.season, date: span.to, startedAt: span.from, rating: span.finished ? span.rating : null, span }));
+  const listed = [...(selectedDay ? (days.get(selectedDay) || []) : periodViewings), ...openSpans]
+    .sort((a, b) => b.date.localeCompare(a.date));
   const maxCount = chart ? Math.max(1, ...chart.items.map((item) => item.count)) : 1;
   const busiest = chart && chart.items.length > 1 ? chart.items.reduce((best, item) => (item.count > best.count ? item : best), chart.items[0]) : null;
 
@@ -121,6 +131,17 @@ export default function ViewingStats({ movies, language, onClose, onOpenMovie, h
     ? `${l.months[Number(monthAnchor.slice(5, 7)) - 1]} ${monthAnchor.slice(0, 4)}`
     : yearAnchor;
   const nextDisabled = mode === "month" ? monthAnchor >= today().slice(0, 7) : yearAnchor >= today().slice(0, 4);
+  const shortDate = (day, withYear = true) => new Date(`${day}T12:00:00`).toLocaleDateString(locale, withYear ? { day: "numeric", month: "short", year: "numeric" } : { day: "numeric", month: "short" });
+  const itemMeta = (item) => {
+    if (item.kind === "film") return shortDate(item.date);
+    const range = item.startedAt && item.startedAt !== item.date
+      ? `${shortDate(item.startedAt, item.startedAt.slice(0, 4) !== item.date.slice(0, 4))} – ${shortDate(item.date)}`
+      : shortDate(item.date);
+    if (item.kind === "span" && !item.span.finished) {
+      return `${item.season} ${l.season} · ${item.span.ongoing ? `${l.watching} ${language === "en" ? "since" : "с"} ${shortDate(item.startedAt)}` : `${l.stopped}, ${range}`}`;
+    }
+    return `${item.season} ${l.season} · ${range}`;
+  };
   const formatDay = (day) => {
     const label = new Date(`${day}T12:00:00`).toLocaleDateString(locale, { weekday: "long", day: "numeric", month: "long" });
     return label.charAt(0).toUpperCase() + label.slice(1);
@@ -132,7 +153,7 @@ export default function ViewingStats({ movies, language, onClose, onOpenMovie, h
   };
 
   return (
-    <div className={hidden ? "statsBackdrop statsHidden" : "statsBackdrop"} role="presentation">
+    <div className="statsBackdrop" role="presentation">
       <section className="statsSheet" role="dialog" aria-modal="true" aria-labelledby="statsTitle">
         <header className="statsHeader">
           <div>
@@ -159,8 +180,8 @@ export default function ViewingStats({ movies, language, onClose, onOpenMovie, h
         )}
         {mode === "range" && (
           <div className="statsRange">
-            <label>{l.from}<input type="date" value={range.from} max={today()} onChange={(event) => { setSelectedDay(null); setRange((current) => ({ ...current, from: event.target.value })); }} /></label>
-            <label>{l.to}<input type="date" value={range.to} max={today()} onChange={(event) => { setSelectedDay(null); setRange((current) => ({ ...current, to: event.target.value })); }} /></label>
+            <label><span className="statsRangeCaption">{l.from}</span><DateField label={l.from} value={range.from} language={language} max={today()} onChange={(value) => { setSelectedDay(null); setRange((current) => ({ ...current, from: value })); }} /></label>
+            <label><span className="statsRangeCaption">{l.to}</span><DateField label={l.to} value={range.to} language={language} max={today()} onChange={(value) => { setSelectedDay(null); setRange((current) => ({ ...current, to: value })); }} /></label>
           </div>
         )}
 
@@ -189,21 +210,29 @@ export default function ViewingStats({ movies, language, onClose, onOpenMovie, h
               {monthGrid(monthAnchor).map((day, index) => {
                 if (!day) return <span key={`pad-${index}`} className="statsDay empty" aria-hidden="true" />;
                 const items = days.get(day) || [];
+                const daySpans = spansOnDay(spans, day);
                 const first = items[0];
                 const isToday = day === today();
                 return (
                   <button type="button" key={day} role="gridcell"
                     className={["statsDay", items.length ? "hasViews" : "", selectedDay === day ? "selected" : "", isToday ? "today" : ""].filter(Boolean).join(" ")}
-                    disabled={!items.length} onClick={() => pickDay(day)}
-                    aria-label={`${formatDay(day)}: ${l.count(items.length)}`} title={items.map((item) => item.movie.title).join(", ")}>
+                    disabled={!items.length && !daySpans.length} onClick={() => pickDay(day)}
+                    aria-label={`${formatDay(day)}: ${l.count(items.length)}${daySpans.length ? `, ${daySpans.map((span) => span.movie.title).join(", ")}` : ""}`}
+                    title={[...items.map((item) => item.movie.title), ...daySpans.filter((span) => span.to !== day || !span.finished).map((span) => `${span.movie.title} (${span.season} ${l.season})`)].join(", ")}>
                     {first && <img src={posterSrc(first.movie, "thumb")} alt="" loading="lazy" />}
                     <span className="statsDayNumber">{Number(day.slice(8, 10))}</span>
                     {items.length > 1 && <span className="statsDayCount">{items.length}</span>}
+                    {daySpans.length > 0 && <span className="statsDaySpans" aria-hidden="true">
+                      {daySpans.slice(0, 3).map((span) => <i key={`${span.movieId}-${span.season}-${span.from}`}
+                        className={[span.from === day ? "start" : "", span.to === day ? "end" : "", span.ongoing ? "ongoing" : ""].filter(Boolean).join(" ")} />)}
+                    </span>}
                   </button>
                 );
               })}
             </div>
           )}
+
+          {mode === "month" && spansInPeriod(spans, bounds).length > 0 && <p className="statsLegend"><i aria-hidden="true" />{l.spanLegend}</p>}
 
           {chart && chart.items.length > 0 && (
             <figure className="statsChart">
@@ -232,15 +261,12 @@ export default function ViewingStats({ movies, language, onClose, onOpenMovie, h
             {listed.length ? (
               <ul>
                 {listed.map((item, index) => (
-                  <li key={`${item.kind}-${item.movieId}-${item.season}-${item.date}-${index}`}>
+                  <li key={`${item.kind}-${item.movieId}-${item.season}-${item.date}-${index}`} className={item.kind === "span" ? "statsSpanItem" : undefined}>
                     <button type="button" onClick={() => onOpenMovie(item.movieId)}>
                       <img src={posterSrc(item.movie, "thumb")} alt="" loading="lazy" />
                       <span className="statsItemText">
                         <strong>{item.movie.title}</strong>
-                        <small>
-                          {new Date(`${item.date}T12:00:00`).toLocaleDateString(locale, { day: "numeric", month: "short", year: "numeric" })}
-                          {item.kind === "season" ? ` · ${item.season} ${l.season}` : ""}
-                        </small>
+                        <small>{itemMeta(item)}</small>
                       </span>
                       {typeof item.rating === "number" && <span className="statsItemRating">★ {formatRating(item.rating, locale)}</span>}
                     </button>

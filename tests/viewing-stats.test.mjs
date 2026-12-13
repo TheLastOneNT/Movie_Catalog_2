@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { buildViewings, periodBounds, shiftAnchor, inPeriod, summarize, groupByDay, buckets, monthGrid } from "../lib/viewing-stats.js";
+import { buildViewings, buildSeasonSpans, spansInPeriod, spansOnDay, periodBounds, shiftAnchor, inPeriod, summarize, groupByDay, buckets, monthGrid } from "../lib/viewing-stats.js";
 
 const worker = await readFile(new URL("../worker/index.js", import.meta.url), "utf8");
 const page = await readFile(new URL("../app/page.js", import.meta.url), "utf8");
@@ -18,7 +18,11 @@ const payload = {
     { movieId: 3, watchedAt: "2026-12-03T12:00:00.000Z", rating: 5 },
     { movieId: 99, watchedAt: "2026-12-04T12:00:00.000Z", rating: 3 },
   ],
-  seasons: [{ movieId: 2, seasonNumber: 2, finishedAt: "2026-11-20", rating: 4 }],
+  seasons: [
+    { movieId: 2, seasonNumber: 2, startedAt: "2026-10-25", finishedAt: "2026-11-20", rating: 4, cycleOutcome: "completed", cycleEndedAt: "2026-11-20" },
+    { movieId: 2, seasonNumber: 3, startedAt: "2026-12-01", finishedAt: null, rating: null, cycleOutcome: "watching", cycleEndedAt: null },
+    { movieId: 2, seasonNumber: 1, startedAt: "2025-01-05", finishedAt: null, rating: null, cycleOutcome: "stopped", cycleEndedAt: "2025-01-20" },
+  ],
 };
 const viewings = buildViewings(payload, movies);
 
@@ -63,6 +67,33 @@ test("chart buckets: 12 months for a year, years for all time", () => {
   assert.deepEqual(range.items.map((item) => item.key), ["2026-10", "2026-11", "2026-12"]);
 });
 
+test("series seasons become date spans instead of marks on every day", () => {
+  const spans = buildSeasonSpans(payload, movies, "2026-12-13");
+  assert.equal(spans.length, 3);
+  const finished = spans.find((span) => span.season === 2);
+  assert.deepEqual([finished.from, finished.to, finished.finished], ["2026-10-25", "2026-11-20", true]);
+  const current = spans.find((span) => span.season === 3);
+  assert.deepEqual([current.to, current.ongoing], ["2026-12-13", true], "an open season runs until today");
+  const stopped = spans.find((span) => span.season === 1);
+  assert.deepEqual([stopped.to, stopped.ongoing, stopped.finished], ["2025-01-20", false, false], "a stopped cycle ends the span");
+  assert.equal(spansOnDay(spans, "2026-11-01").length, 1);
+  assert.equal(spansInPeriod(spans, periodBounds("month", { anchor: "2026-10" })).length, 1, "a season started in October shows in October");
+  assert.equal(viewings.filter((item) => item.kind === "season").length, 1, "only finished seasons count as viewings");
+});
+
+test("a recorded viewing date can be corrected without losing its rating", () => {
+  assert.match(worker, /\/watches\\\/\(\\d\+\)\\\/date\$/);
+  assert.match(worker, /UPDATE watch_history SET watched_at=\? WHERE id=\? AND movie_id=\?/);
+  assert.match(worker, /There is already a viewing on this date\./);
+  assert.match(page, /onDate=\{updateWatchDate\}/);
+});
+
+test("date fields use the overflow-safe shell everywhere", async () => {
+  const stats = await readFile(new URL("../app/viewing-stats.js", import.meta.url), "utf8");
+  assert.match(page, /DateField=\{ViewingDateField\}/);
+  assert.doesNotMatch(stats, /<input type="date"/);
+});
+
 test("month grid starts on Monday", () => {
   const grid = monthGrid("2026-12");
   assert.equal(grid.indexOf("2026-12-01"), 1, "1 December 2026 is a Tuesday");
@@ -74,6 +105,6 @@ test("stats endpoint is private, read-only and needs no migration", () => {
   const auth = worker.indexOf('if (!(await isAuthorized(request, env)))');
   const route = worker.indexOf('"/api/stats/viewings"');
   assert.ok(auth > 0 && route > auth, "the route sits behind the access check");
-  assert.match(worker, /FROM season_viewings WHERE finished_at IS NOT NULL/);
+  assert.match(worker, /FROM season_viewings sv LEFT JOIN series_cycles sc ON sc.id=sv.cycle_id/);
   assert.match(page, /<ViewingStats movies=\{movies\}/);
 });
