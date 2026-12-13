@@ -104,6 +104,20 @@ export function validateBackup(snapshot) {
         season.finishedAt >= season.startedAt)) && validRating(season.rating) &&
       (season.finishedAt || season.rating == null), "Invalid season viewing period.");
   }
+  // Optional since v6.5: series viewing sessions (day, season, episode range).
+  if (snapshot.episodeSessions !== undefined) {
+    ensure(Array.isArray(snapshot.episodeSessions) && snapshot.episodeSessions.length <= 50000, "Invalid episode sessions.");
+    const sessionIds = new Set();
+    for (const session of snapshot.episodeSessions) {
+      ensure(validId(session.id) && !sessionIds.has(session.id) && movieIds.has(session.movieId), "Invalid episode session ID.");
+      sessionIds.add(session.id);
+      ensure(typeof session.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(session.date)
+        && Number.isInteger(session.season) && session.season >= 1 && session.season <= 200
+        && Number.isInteger(session.episodeFrom) && session.episodeFrom >= 1
+        && Number.isInteger(session.episodeTo) && session.episodeTo >= session.episodeFrom && session.episodeTo <= 999,
+        "Invalid episode session.");
+    }
+  }
   const changeIds = new Set();
   for (const change of (snapshot.ratingChanges || [])) {
     ensure(validId(change.id) && !changeIds.has(change.id) && movieIds.has(change.movieId), "Invalid rating history ID.");

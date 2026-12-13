@@ -88,6 +88,64 @@ async function ensureV6Tables(env) {
 }
 const missingTable = (error) => /no such table/i.test(String(error?.message));
 
+// Same statements as migrations/0009 (idempotent): run once per isolate before
+// any use, so episode sessions work even if the remote migration was not applied.
+let sessionsReady = false;
+async function ensureSessionsTable(env) {
+  if (sessionsReady) return;
+  await env.DB.batch([
+    env.DB.prepare(`CREATE TABLE IF NOT EXISTS episode_sessions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      movie_id INTEGER NOT NULL REFERENCES movies(id) ON DELETE CASCADE,
+      watched_on TEXT NOT NULL,
+      season_number INTEGER NOT NULL CHECK (season_number BETWEEN 1 AND 200),
+      episode_from INTEGER NOT NULL CHECK (episode_from BETWEEN 1 AND 999),
+      episode_to INTEGER NOT NULL CHECK (episode_to BETWEEN episode_from AND 999),
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)`),
+    env.DB.prepare("CREATE INDEX IF NOT EXISTS episode_sessions_movie_idx ON episode_sessions(movie_id, watched_on DESC)"),
+    env.DB.prepare("CREATE INDEX IF NOT EXISTS episode_sessions_day_idx ON episode_sessions(watched_on)"),
+  ]);
+  sessionsReady = true;
+}
+
+const SESSION_FIELDS = "id, movie_id AS movieId, watched_on AS date, season_number AS season, episode_from AS episodeFrom, episode_to AS episodeTo";
+async function listEpisodeSessions(env, movieId) {
+  await ensureSessionsTable(env);
+  const rows = await env.DB.prepare(`SELECT ${SESSION_FIELDS} FROM episode_sessions WHERE movie_id=?
+    ORDER BY watched_on DESC, season_number DESC, episode_from DESC, id DESC`).bind(movieId).all();
+  return rows.results || [];
+}
+function validateEpisodeSession(data) {
+  const date = validateViewingDay(data.date);
+  const season = Number(data.season), from = Number(data.episodeFrom), to = Number(data.episodeTo ?? data.episodeFrom);
+  if (!Number.isInteger(season) || season < 1 || season > 200) throw new ValidationError("Season must be 1–200.");
+  if (!Number.isInteger(from) || from < 1 || from > 999) throw new ValidationError("Episode must be 1–999.");
+  if (!Number.isInteger(to) || to < from || to > 999) throw new ValidationError("The last episode must not precede the first.");
+  return { date, season, from, to };
+}
+async function saveEpisodeSession(request, env, movieId, sessionId = null) {
+  const movie = await env.DB.prepare("SELECT category FROM movies WHERE id=?").bind(movieId).first();
+  if (!movie) return json({ error: "Movie not found." }, 404);
+  if (movie.category !== "series") throw new ValidationError("Episode sessions are only for series.");
+  const value = validateEpisodeSession(await readJson(request));
+  await ensureSessionsTable(env);
+  if (sessionId) {
+    const result = await env.DB.prepare(`UPDATE episode_sessions SET watched_on=?, season_number=?, episode_from=?, episode_to=?
+      WHERE id=? AND movie_id=?`).bind(value.date, value.season, value.from, value.to, sessionId, movieId).run();
+    if (!result.meta?.changes) return json({ error: "Session not found." }, 404);
+  } else {
+    await env.DB.prepare(`INSERT INTO episode_sessions(movie_id, watched_on, season_number, episode_from, episode_to)
+      VALUES (?,?,?,?,?)`).bind(movieId, value.date, value.season, value.from, value.to).run();
+  }
+  return json({ sessions: await listEpisodeSessions(env, movieId) });
+}
+async function deleteEpisodeSession(env, movieId, sessionId) {
+  await ensureSessionsTable(env);
+  const result = await env.DB.prepare("DELETE FROM episode_sessions WHERE id=? AND movie_id=?").bind(sessionId, movieId).run();
+  if (!result.meta?.changes) return json({ error: "Session not found." }, 404);
+  return json({ sessions: await listEpisodeSessions(env, movieId) });
+}
+
 async function recordLoginFailure(env, ip, retried = false) {
   if (!env.DB) return;
   const now = Date.now();
@@ -843,8 +901,13 @@ async function exportData(env) {
   const cycleEntries = await env.DB.prepare(
     "SELECT id, movie_id AS movieId, started_at AS startedAt, ended_at AS endedAt, outcome, created_at AS createdAt FROM series_cycles ORDER BY id"
   ).all();
+  await ensureSessionsTable(env);
+  const sessionEntries = await env.DB.prepare(
+    "SELECT id, movie_id AS movieId, watched_on AS date, season_number AS season, episode_from AS episodeFrom, episode_to AS episodeTo, created_at AS createdAt FROM episode_sessions ORDER BY id"
+  ).all();
   return json({
     schemaVersion: 5,
+    episodeSessions: sessionEntries.results,
     seriesCycles: cycleEntries.results,
     seasonViewings: seasonEntries.results,
     ratingChanges: ratingRows.results,
@@ -1261,8 +1324,9 @@ async function readBackup(request) {
 
 async function restoreBackup(env, snapshot) {
   // One atomic D1 transaction. No existing rows are deleted until full validation passes.
+  await ensureSessionsTable(env);
   const statements = [
-    "DELETE FROM dismissed_catalog_alerts", "DELETE FROM rating_changes", "DELETE FROM season_viewings", "DELETE FROM series_cycles", "DELETE FROM watch_attendance", "DELETE FROM watch_history", "DELETE FROM member_progress",
+    "DELETE FROM episode_sessions", "DELETE FROM dismissed_catalog_alerts", "DELETE FROM rating_changes", "DELETE FROM season_viewings", "DELETE FROM series_cycles", "DELETE FROM watch_attendance", "DELETE FROM watch_history", "DELETE FROM member_progress",
     "DELETE FROM movie_progress", "DELETE FROM movie_posters", "DELETE FROM movies",
   ].map((sql) => env.DB.prepare(sql));
   // Thumbnails are derived data: drop them (cascade would too) and let the app regenerate.
@@ -1325,6 +1389,11 @@ async function restoreBackup(env, snapshot) {
     ).bind(season.id, season.movieId, season.cycleId ?? legacyCycleIds.get(season.movieId) ?? null, season.seasonNumber, season.startedAt, season.finishedAt || null, season.rating ?? null,
       season.createdAt || new Date().toISOString()));
   }
+  for (const session of snapshot.episodeSessions || []) {
+    statements.push(env.DB.prepare(`INSERT INTO episode_sessions(id,movie_id,watched_on,season_number,episode_from,episode_to,created_at)
+      VALUES (?,?,?,?,?,?,?)`).bind(session.id, session.movieId, session.date, session.season, session.episodeFrom,
+      session.episodeTo, session.createdAt || new Date().toISOString()));
+  }
   for (const change of snapshot.ratingChanges || []) {
     statements.push(env.DB.prepare(`INSERT INTO rating_changes(id,movie_id,source_type,source_id,rating,created_at)
       VALUES (?,?,?,?,?,?)`).bind(change.id,change.movieId,change.sourceType,change.sourceId ?? null,
@@ -1365,7 +1434,14 @@ async function listViewings(env) {
       FROM season_viewings sv LEFT JOIN series_cycles sc ON sc.id=sv.cycle_id
       ORDER BY COALESCE(sv.finished_at,sv.started_at) DESC`).all(),
   ]);
-  return { films: films.results || [], seasons: seasons.results || [] };
+  await ensureSessionsTable(env);
+  const [sessions, cycles] = await Promise.all([
+    env.DB.prepare(`SELECT ${SESSION_FIELDS} FROM episode_sessions ORDER BY watched_on DESC`).all(),
+    // A series counts as one viewing when a viewing cycle is completed.
+    env.DB.prepare(`SELECT movie_id AS movieId, started_at AS startedAt, ended_at AS endedAt FROM series_cycles
+      WHERE outcome='completed' AND ended_at IS NOT NULL ORDER BY ended_at DESC`).all(),
+  ]);
+  return { films: films.results || [], seasons: seasons.results || [], sessions: sessions.results || [], series: cycles.results || [] };
 }
 
 async function handleApi(request, env) {
@@ -1454,6 +1530,12 @@ async function handleApi(request, env) {
   const watchRatingMatch = url.pathname.match(/^\/api\/movies\/(\d+)\/watches\/(\d+)\/rating$/);
   if (watchRatingMatch && request.method === "PATCH")
     return reviseWatchRating(request,env,Number(watchRatingMatch[1]),Number(watchRatingMatch[2]));
+  const sessionsMatch = url.pathname.match(/^\/api\/movies\/(\d+)\/sessions$/);
+  if (sessionsMatch && request.method === "GET") return json({ sessions: await listEpisodeSessions(env, Number(sessionsMatch[1])) });
+  if (sessionsMatch && request.method === "POST") return saveEpisodeSession(request, env, Number(sessionsMatch[1]));
+  const sessionMatch = url.pathname.match(/^\/api\/movies\/(\d+)\/sessions\/(\d+)$/);
+  if (sessionMatch && request.method === "PATCH") return saveEpisodeSession(request, env, Number(sessionMatch[1]), Number(sessionMatch[2]));
+  if (sessionMatch && request.method === "DELETE") return deleteEpisodeSession(env, Number(sessionMatch[1]), Number(sessionMatch[2]));
   const watchDateMatch = url.pathname.match(/^\/api\/movies\/(\d+)\/watches\/(\d+)\/date$/);
   if (watchDateMatch && request.method === "PATCH")
     return reviseWatchDate(request,env,Number(watchDateMatch[1]),Number(watchDateMatch[2]));
