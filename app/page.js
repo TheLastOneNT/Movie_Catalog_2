@@ -9,6 +9,7 @@ import { normalizeGenreIds, matchesGenreFilter } from "@/lib/genre-groups";
 import { RATING_STEPS, formatRating } from "@/lib/ratings";
 import { PICKER_MODES, pickerPool } from "@/lib/picker";
 import { posterSrc } from "@/lib/posters";
+import ViewingStats from "./viewing-stats";
 
 const categoryIds = ["movies", "series", "cartoons", "documentaries"];
 // These are content categories in our top navigation, not useful genre filters.
@@ -921,6 +922,7 @@ export default function Home() {
   const [historyLoading, setHistoryLoading] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(null);
   const [collectionInfoOpen, setCollectionInfoOpen] = useState(false);
+  const [statsOpen, setStatsOpen] = useState(false);
   const [dismissedLibraryAlerts, setDismissedLibraryAlerts] = useState([]);
   const [libraryAlertsReady, setLibraryAlertsReady] = useState(false);
   const [libraryAlertsError, setLibraryAlertsError] = useState("");
@@ -1116,7 +1118,7 @@ export default function Home() {
     return () => window.removeEventListener("popstate", syncFromUrl);
   }, []);
   useEffect(() => {
-    const overlayOpen = selectedId || accessPromptOpen || addMovieOpen || installGuideOpen || collectionInfoOpen;
+    const overlayOpen = selectedId || accessPromptOpen || addMovieOpen || installGuideOpen || collectionInfoOpen || statsOpen;
     document.body.style.overflow = overlayOpen ? "hidden" : "";
     const closeOnEscape = (event) => {
       if (event.key === "Escape") {
@@ -1126,6 +1128,8 @@ export default function Home() {
         setAddMovieOpen(false);
         setInstallGuideOpen(false);
         setCollectionInfoOpen(false);
+        // A card opened from the statistics screen closes first; the screen stays.
+        if (!selectedId) setStatsOpen(false);
 
         pendingAction.current = null;
       }
@@ -1135,7 +1139,7 @@ export default function Home() {
       document.body.style.overflow = "";
       window.removeEventListener("keydown", closeOnEscape);
     };
-  }, [accessPromptOpen, addMovieOpen, installGuideOpen, selectedId, collectionInfoOpen]);
+  }, [accessPromptOpen, addMovieOpen, installGuideOpen, selectedId, collectionInfoOpen, statsOpen]);
 
   const unlock = async (accessKey) => {
     try {
@@ -1605,6 +1609,7 @@ export default function Home() {
             <button type="button" className={language === "ru" ? "active" : ""} onClick={() => changeLanguage("ru")} aria-pressed={language === "ru"}>RU</button>
             <button type="button" className={language === "en" ? "active" : ""} onClick={() => changeLanguage("en")} aria-pressed={language === "en"}>EN</button>
           </div>
+          <button type="button" className="collectionInfoButton statsButton" onClick={() => setStatsOpen(true)} aria-label={language === "en" ? "Viewing statistics" : "Статистика просмотров"} title={language === "en" ? "Viewing statistics" : "Статистика просмотров"}><Icon name="calendar" size={18} /></button>
           <button type="button" className="collectionInfoButton" onClick={() => setCollectionInfoOpen(true)} aria-label={(language === "en" ? "Collection information" : "Информация о коллекции") + (visibleLibraryAlerts.length ? ` (${visibleLibraryAlerts.length} ${language === "en" ? "warnings" : "предупреждений"})` : "")} title={language === "en" ? "Collection information" : "Информация о коллекции"}><Icon name="info" size={19} />{visibleLibraryAlerts.length > 0 && <span className="collectionInfoAlertDot" aria-hidden="true" />}</button>
           <button type="button" className="addHeader" onClick={openAddMovie} aria-label={t.nav.add}>
             <Icon name="plus" size={18} /><span>{t.nav.add}</span>
@@ -1699,6 +1704,8 @@ export default function Home() {
           </button>
         </div>
       </footer>
+
+      {statsOpen && <ViewingStats movies={movies} language={language} onClose={() => setStatsOpen(false)} onOpenMovie={openMovie} />}
 
       {collectionInfoOpen && (
         <div className="collectionInfoBackdrop" role="presentation" onMouseDown={() => setCollectionInfoOpen(false)}>
