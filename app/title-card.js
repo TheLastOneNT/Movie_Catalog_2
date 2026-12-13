@@ -42,25 +42,54 @@ const Pencil = () => (
   </svg>
 );
 
-function Stepper({ value, onChange, min = 1, max = 999, label }) {
-  const set = (next) => onChange(Math.max(min, Math.min(max, next)));
+// Season pills: tap a season; "+" adds the next one (e.g. a new season came out).
+function SeasonPicker({ value, known = [], onChange, en }) {
+  const [extra, setExtra] = useState(0);
+  const top = Math.max(1, Number(value) || 1, ...known) + extra;
+  const list = Array.from({ length: top }, (_, index) => index + 1);
   return (
-    <div className="tcStepper" role="group" aria-label={label}>
-      <button type="button" onClick={() => set(Number(value || min) - 1)} disabled={Number(value) <= min} aria-label={`${label} −1`}>−</button>
-      <input type="number" inputMode="numeric" min={min} max={max} value={value} aria-label={label}
-        onChange={(event) => onChange(event.target.value === "" ? "" : Math.max(min, Math.min(max, Number(event.target.value) || min)))} />
-      <button type="button" onClick={() => set(Number(value || min) + 1)} disabled={Number(value) >= max} aria-label={`${label} +1`}>+</button>
+    <div className="tcPills" role="radiogroup" aria-label={en ? "Season" : "Сезон"}>
+      {list.map((season) => <button type="button" key={season} role="radio" aria-checked={Number(value) === season}
+        className={Number(value) === season ? "on" : known.includes(season) ? "known" : ""} onClick={() => onChange(season)}>{season}</button>)}
+      <button type="button" className="add" aria-label={en ? "Add a season" : "Добавить сезон"} onClick={() => { setExtra((n) => n + 1); onChange(top + 1); }}>+</button>
     </div>
   );
 }
 
-function Toggle({ checked, onChange, children }) {
+// Episode grid: tap one episode, or tap the first and then the last one for a range.
+function EpisodePicker({ from, to, watched = [], onChange, en }) {
+  const [anchor, setAnchor] = useState(null);
+  const [more, setMore] = useState(0);
+  const base = Math.max(12, Math.ceil((Math.max(Number(to) || 1, ...watched, 0) + 1) / 6) * 6);
+  const count = Math.min(200, base + more);
+  const lo = Number(from) || 1, hi = Number(to) || lo;
+  const tap = (episode) => {
+    if (anchor == null) { setAnchor(episode); onChange(episode, episode); }
+    else { onChange(Math.min(anchor, episode), Math.max(anchor, episode)); setAnchor(null); }
+  };
   return (
-    <label className={checked ? "tcToggle on" : "tcToggle"}>
-      <input type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} />
-      <span className="tcToggleTrack" aria-hidden="true"><span /></span>
-      <span className="tcToggleText">{children}</span>
-    </label>
+    <div className="tcEpisodes">
+      <div className="tcEpisodeGrid" role="group" aria-label={en ? "Episodes" : "Серии"}>
+        {Array.from({ length: count }, (_, index) => index + 1).map((episode) => {
+          const inRange = episode >= lo && episode <= hi;
+          return <button type="button" key={episode} aria-pressed={inRange}
+            className={[inRange ? "on" : "", inRange && episode === lo ? "start" : "", inRange && episode === hi ? "end" : "", !inRange && watched.includes(episode) ? "seen" : ""].filter(Boolean).join(" ")}
+            onClick={() => tap(episode)}>{episode}</button>;
+        })}
+      </div>
+      <div className="tcEpisodeHint">
+        <span>{anchor != null ? (en ? "Now tap the last episode" : "Теперь нажмите последнюю серию") : (en ? "Tap an episode, or first and last for a range" : "Нажмите серию, или первую и последнюю для диапазона")}</span>
+        {count < 200 && <button type="button" className="tcLink" onClick={() => setMore((n) => n + 12)}>{en ? "more" : "ещё серии"}</button>}
+      </div>
+    </div>
+  );
+}
+
+function Segmented({ value, options, onChange, label }) {
+  return (
+    <div className="tcSegmented" role="radiogroup" aria-label={label}>
+      {options.map(([key, text]) => <button type="button" key={key} role="radio" aria-checked={value === key} className={value === key ? "on" : ""} onClick={() => onChange(key)}>{text}</button>)}
+    </div>
   );
 }
 
@@ -205,8 +234,8 @@ function FilmJournal({ movie, en, locale, pretty, ui, onMovieChanged }) {
     catch { setError(en ? "Could not delete." : "Не удалось удалить."); }
     finally { setBusy(false); }
   };
-  const list = events || [];
-  const visible = showAll ? list : list.slice(0, 4);
+  const list = [...(events || [])].sort((a, b) => String(a.watchedAt || "").localeCompare(String(b.watchedAt || "")));
+  const visible = showAll ? list : list.slice(-4);
   return <>
     <section className="tcAction" aria-label={en ? "Mark as watched" : "Отметить просмотр"}>
       <div className="tcActionGrid">
@@ -218,6 +247,7 @@ function FilmJournal({ movie, en, locale, pretty, ui, onMovieChanged }) {
     </section>
     <section className="tcHistory">
       <header><h3>{en ? "History" : "История"}</h3><span>{events == null ? "…" : list.length ? (en ? `${list.length} viewings` : `${list.length} ${plural(list.length, ["просмотр", "просмотра", "просмотров"])}`) : (en ? "not watched yet" : "ещё не смотрели")}</span></header>
+      {list.length > 4 && <button type="button" className="tcLink tcEarlier" onClick={() => setShowAll((value) => !value)}>{showAll ? (en ? "Hide earlier" : "Скрыть ранние") : (en ? `Earlier viewings (${list.length - 4})` : `Ранние просмотры (${list.length - 4})`)}</button>}
       <ul>
         {visible.map((event) => editing?.id === event.id
           ? <li key={event.id} className="tcEdit">
@@ -237,8 +267,7 @@ function FilmJournal({ movie, en, locale, pretty, ui, onMovieChanged }) {
               </button>
             </li>)}
       </ul>
-      {list.length > 4 && <button type="button" className="tcLink" onClick={() => setShowAll((value) => !value)}>{showAll ? (en ? "Show less" : "Свернуть") : (en ? `Show all (${list.length})` : `Показать все (${list.length})`)}</button>}
-    </section>
+      </section>
   </>;
 }
 
@@ -277,10 +306,10 @@ function SeriesJournal({ movie, en, locale, pretty, ui, onMovieChanged }) {
       return { season: 1, episode: 1 };
     }
     const finished = seasons.some((entry) => entry.seasonNumber === last.season && entry.finishedAt && entry.finishedAt >= last.date);
-    return finished ? { season: last.season + 1, episode: 1 } : { season: last.season, episode: last.episodeTo + 1 };
+    return finished ? { season: last.season + 1, episode: 1 } : { season: last.season, episode: Math.min(200, last.episodeTo + 1) };
   }, [sessions, seasons]);
   useEffect(() => {
-    if (journal) setForm({ date: todayLocal(), season: suggestion.season, episodeFrom: suggestion.episode, episodeTo: suggestion.episode, seasonFinished: false, rating: null, seriesFinished: false });
+    if (journal) setForm({ date: todayLocal(), season: suggestion.season, episodeFrom: suggestion.episode, episodeTo: suggestion.episode, outcome: "episodes", rating: null });
   }, [journal, suggestion.season, suggestion.episode]);
 
   const run = async (path, method, body, after) => {
@@ -293,8 +322,17 @@ function SeriesJournal({ movie, en, locale, pretty, ui, onMovieChanged }) {
   };
   const logEpisodes = () => run("/journal/log", "POST", {
     date: form.date, season: Number(form.season), episodeFrom: Number(form.episodeFrom), episodeTo: Number(form.episodeTo || form.episodeFrom),
-    seasonFinished: form.seasonFinished, rating: form.seasonFinished ? form.rating : null, seriesFinished: form.seasonFinished && form.seriesFinished,
-  });
+    seasonFinished: form.outcome !== "episodes", rating: form.outcome !== "episodes" ? form.rating : null, seriesFinished: form.outcome === "series",
+  }, () => setForm((current) => ({ ...current, outcome: "episodes", rating: null })));
+
+  const knownSeasons = useMemo(() => [...new Set([...seasons.map((entry) => entry.seasonNumber), ...sessions.map((session) => session.season)])].filter(Boolean), [seasons, sessions]);
+  const watchedIn = useCallback((season) => {
+    const set = new Set();
+    for (const session of sessions) if (session.season === Number(season))
+      for (let episode = session.episodeFrom; episode <= session.episodeTo && episode <= 200; episode += 1) set.add(episode);
+    return [...set];
+  }, [sessions]);
+  const episodesText = (from, to) => Number(from) === Number(to) ? (en ? `episode ${from}` : `${from} серию`) : (en ? `episodes ${from}–${to}` : `серии ${from}–${to}`);
 
   // Status line under the hero.
   const lastSession = sessions[0];
@@ -317,10 +355,11 @@ function SeriesJournal({ movie, en, locale, pretty, ui, onMovieChanged }) {
       ...cycles.filter((cycle) => cycle.outcome === "completed" && cycle.endedAt).map((cycle) => ({ key: `c${cycle.id}`, kind: "series", date: cycle.endedAt, data: cycle })),
       ...(journal?.legacy || []).map((event) => ({ key: `w${event.id}`, kind: "legacy", date: day(event.watchedAt), data: event })),
     ];
-    const order = { series: 0, season: 1, session: 2, legacy: 3 };
-    return rows.sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")) || order[a.kind] - order[b.kind]);
+    // Oldest first, newest at the bottom; on one day: episodes, then season end, then series end.
+    const order = { legacy: 0, session: 1, season: 2, series: 3 };
+    return rows.sort((a, b) => String(a.date || "").localeCompare(String(b.date || "")) || order[a.kind] - order[b.kind] || (a.data.id || 0) - (b.data.id || 0));
   }, [sessions, seasons, cycles, journal]);
-  const visible = showAll ? timeline : timeline.slice(0, 5);
+  const visible = showAll ? timeline : timeline.slice(-6);
   const episodes = (session) => session.episodeFrom === session.episodeTo
     ? (en ? `ep. ${session.episodeFrom}` : `${session.episodeFrom} серия`)
     : (en ? `ep. ${session.episodeFrom}–${session.episodeTo}` : `серии ${session.episodeFrom}–${session.episodeTo}`);
@@ -328,9 +367,8 @@ function SeriesJournal({ movie, en, locale, pretty, ui, onMovieChanged }) {
 
   const seasonEditor = editing?.kind === "season" && (
     <div className="tcEdit">
-      <div className="tcFieldRow">
-        <label className="tcField"><span>{en ? "Season" : "Сезон"}</span><Stepper value={editing.season} max={200} label={en ? "Season" : "Сезон"} onChange={(value) => setEditing((current) => ({ ...current, season: value }))} /></label>
-      </div>
+      <div className="tcFieldLabel">{en ? "Season" : "Сезон"}</div>
+      <SeasonPicker en={en} value={editing.season} known={knownSeasons} onChange={(season) => setEditing((current) => ({ ...current, season }))} />
       <div className="tcFieldRow two">
         <label className="tcField"><span>{en ? "Started" : "Начали"}</span><DateField label={en ? "Started" : "Начали"} value={editing.startedAt} language={en ? "en" : "ru"} max={todayLocal()} onChange={(value) => setEditing((current) => ({ ...current, startedAt: value }))} /></label>
         <label className="tcField"><span>{en ? "Finished" : "Закончили"}</span><DateField label={en ? "Finished" : "Закончили"} value={editing.finishedAt} language={en ? "en" : "ru"} max={todayLocal()} onChange={(value) => setEditing((current) => ({ ...current, finishedAt: value }))} /></label>
@@ -360,18 +398,23 @@ function SeriesJournal({ movie, en, locale, pretty, ui, onMovieChanged }) {
     <section className="tcAction" aria-label={en ? "Log episodes" : "Отметить серии"}>
       <h3>{en ? "Log episodes" : "Отметить серии"}</h3>
       <DateField label={en ? "Date" : "Дата"} value={form.date} language={en ? "en" : "ru"} max={todayLocal()} onChange={(value) => setForm((current) => ({ ...current, date: value }))} />
-      <div className="tcFieldRow three">
-        <label className="tcField"><span>{en ? "Season" : "Сезон"}</span><Stepper value={form.season} max={200} label={en ? "Season" : "Сезон"} onChange={(value) => setForm((current) => ({ ...current, season: value }))} /></label>
-        <label className="tcField"><span>{en ? "From ep." : "С серии"}</span><Stepper value={form.episodeFrom} label={en ? "From episode" : "С серии"} onChange={(value) => setForm((current) => ({ ...current, episodeFrom: value, episodeTo: Number(current.episodeTo) < Number(value) ? value : current.episodeTo }))} /></label>
-        <label className="tcField"><span>{en ? "To ep." : "По серию"}</span><Stepper value={form.episodeTo} min={Number(form.episodeFrom) || 1} label={en ? "To episode" : "По серию"} onChange={(value) => setForm((current) => ({ ...current, episodeTo: value }))} /></label>
-      </div>
-      <Toggle checked={form.seasonFinished} onChange={(value) => setForm((current) => ({ ...current, seasonFinished: value, seriesFinished: value ? current.seriesFinished : false }))}>{en ? "That was the season finale" : "Это была последняя серия сезона"}</Toggle>
-      {form.seasonFinished && <>
+      <div className="tcFieldLabel">{en ? "Season" : "Сезон"}</div>
+      <SeasonPicker en={en} value={form.season} known={knownSeasons} onChange={(season) => setForm((current) => {
+        const seen = watchedIn(season); const next = seen.length ? Math.min(200, Math.max(...seen) + 1) : 1;
+        return { ...current, season, episodeFrom: next, episodeTo: next };
+      })} />
+      <div className="tcFieldLabel">{en ? "Episodes" : "Серии"}</div>
+      <EpisodePicker en={en} from={form.episodeFrom} to={form.episodeTo} watched={watchedIn(form.season)} onChange={(episodeFrom, episodeTo) => setForm((current) => ({ ...current, episodeFrom, episodeTo }))} />
+      <Segmented label={en ? "What happened" : "Что это было"} value={form.outcome} onChange={(outcome) => setForm((current) => ({ ...current, outcome }))}
+        options={[["episodes", en ? "Just episodes" : "Просто серии"], ["season", en ? "Season finale" : "Конец сезона"], ["series", en ? "Series finale" : "Конец сериала"]]} />
+      {form.outcome !== "episodes" && <>
+        <p className="tcMuted">{form.outcome === "season"
+          ? (en ? `Season ${form.season} will be marked as finished.` : `Сезон ${form.season} отметим законченным, сериал продолжаем.`)
+          : (en ? `Season ${form.season} and the whole series will be marked as finished.` : `Отметим законченными сезон ${form.season} и весь сериал.`)}</p>
         <div className="tcStarsRow"><span>{en ? "Season rating" : "Оценка сезона"}</span><Stars value={form.rating || 0} onChange={(value) => setForm((current) => ({ ...current, rating: value }))} label={en ? "Season rating" : "Оценка сезона"} locale={locale} /></div>
-        <Toggle checked={form.seriesFinished} onChange={(value) => setForm((current) => ({ ...current, seriesFinished: value }))}>{en ? "And the whole series is finished" : "И сериал досмотрен полностью"}</Toggle>
       </>}
       {error && <p className="tcError" role="alert">{error}</p>}
-      <button type="button" className="tcPrimary wide" disabled={busy || !form.date || !form.season || !form.episodeFrom} onClick={logEpisodes}>{busy ? "…" : (en ? "Save" : "Сохранить")}</button>
+      <button type="button" className="tcPrimary wide" disabled={busy || !form.date || !form.season || !form.episodeFrom} onClick={logEpisodes}>{busy ? "…" : `${en ? "Log" : "Отметить"} ${episodesText(form.episodeFrom, form.episodeTo)}`}</button>
     </section>
 
     {seasonChips.length > 0 && <section className="tcSeasons" aria-label={en ? "Seasons" : "Сезоны"}>
@@ -387,6 +430,7 @@ function SeriesJournal({ movie, en, locale, pretty, ui, onMovieChanged }) {
 
     <section className="tcHistory">
       <header><h3>{en ? "History" : "История"}</h3><span>{timeline.length ? (en ? "tap a row to edit" : "нажмите на запись, чтобы изменить") : (en ? "nothing yet" : "пока пусто")}</span></header>
+      {timeline.length > 6 && <button type="button" className="tcLink tcEarlier" onClick={() => setShowAll((value) => !value)}>{showAll ? (en ? "Hide earlier" : "Скрыть ранние") : (en ? `Earlier entries (${timeline.length - 6})` : `Ранние записи (${timeline.length - 6})`)}</button>}
       <ul>
         {visible.map((row) => {
           const isEditing = editing && ((editing.kind === "session" && row.kind === "session" && editing.id === row.data.id)
@@ -395,17 +439,25 @@ function SeriesJournal({ movie, en, locale, pretty, ui, onMovieChanged }) {
           if (isEditing && editing.kind === "season") return <li key={row.key}>{seasonEditor}</li>;
           if (isEditing && editing.kind === "session") return <li key={row.key} className="tcEdit">
             <DateField label={en ? "Date" : "Дата"} value={editing.date} language={en ? "en" : "ru"} max={todayLocal()} onChange={(value) => setEditing((current) => ({ ...current, date: value }))} />
-            <div className="tcFieldRow three">
-              <label className="tcField"><span>{en ? "Season" : "Сезон"}</span><Stepper value={editing.season} max={200} label={en ? "Season" : "Сезон"} onChange={(value) => setEditing((current) => ({ ...current, season: value }))} /></label>
-              <label className="tcField"><span>{en ? "From ep." : "С серии"}</span><Stepper value={editing.episodeFrom} label={en ? "From episode" : "С серии"} onChange={(value) => setEditing((current) => ({ ...current, episodeFrom: value, episodeTo: Number(current.episodeTo) < Number(value) ? value : current.episodeTo }))} /></label>
-              <label className="tcField"><span>{en ? "To ep." : "По серию"}</span><Stepper value={editing.episodeTo} min={Number(editing.episodeFrom) || 1} label={en ? "To episode" : "По серию"} onChange={(value) => setEditing((current) => ({ ...current, episodeTo: value }))} /></label>
-            </div>
+            <div className="tcFieldLabel">{en ? "Season" : "Сезон"}</div>
+            <SeasonPicker en={en} value={editing.season} known={knownSeasons} onChange={(season) => setEditing((current) => ({ ...current, season }))} />
+            <div className="tcFieldLabel">{en ? "Episodes" : "Серии"}</div>
+            <EpisodePicker en={en} from={editing.episodeFrom} to={editing.episodeTo} watched={[]} onChange={(episodeFrom, episodeTo) => setEditing((current) => ({ ...current, episodeFrom, episodeTo }))} />
             <div className="tcEditActions">
               <button type="button" className="tcPrimary" disabled={busy} onClick={async () => {
                 await run(`/sessions/${editing.id}`, "PATCH", { date: editing.date, season: Number(editing.season), episodeFrom: Number(editing.episodeFrom), episodeTo: Number(editing.episodeTo) }, () => setEditing(null));
               }}>{en ? "Save" : "Сохранить"}</button>
               <button type="button" onClick={() => setEditing(null)}>{en ? "Cancel" : "Отмена"}</button>
               <ConfirmDelete en={en} busy={busy} onConfirm={() => run(`/sessions/${editing.id}`, "DELETE", null, () => setEditing(null))} />
+            </div>
+          </li>;
+          if (editing?.kind === "series" && row.kind === "series" && editing.id === row.data.id) return <li key={row.key} className="tcEdit">
+            <DateField label={en ? "Finished on" : "Досмотрели"} value={editing.date} language={en ? "en" : "ru"} max={todayLocal()} onChange={(value) => setEditing((current) => ({ ...current, date: value }))} />
+            <p className="tcMuted">{en ? "Marked by mistake, or a new season came out? Take the mark back — seasons and episodes stay." : "Отметили по ошибке или вышел новый сезон? Уберите отметку: сезоны и серии сохранятся."}</p>
+            <div className="tcEditActions">
+              <button type="button" className="tcPrimary" disabled={busy || !editing.date} onClick={() => run(`/journal/finished/${editing.id}`, "PATCH", { endedAt: editing.date }, () => setEditing(null))}>{en ? "Save" : "Сохранить"}</button>
+              <button type="button" onClick={() => setEditing(null)}>{en ? "Cancel" : "Отмена"}</button>
+              <button type="button" className="tcDanger" disabled={busy} onClick={() => run(`/journal/finished/${editing.id}`, "DELETE", null, () => setEditing(null))}>{en ? "Not finished" : "Ещё не досмотрен"}</button>
             </div>
           </li>;
           if (isEditing && editing.kind === "legacy") return <li key={row.key} className="tcEdit">
@@ -421,19 +473,17 @@ function SeriesJournal({ movie, en, locale, pretty, ui, onMovieChanged }) {
             if (row.kind === "session") setEditing({ kind: "session", id: row.data.id, date: row.data.date, season: row.data.season, episodeFrom: row.data.episodeFrom, episodeTo: row.data.episodeTo });
             else if (row.kind === "season") editSeason(row.data);
             else if (row.kind === "legacy") setEditing({ kind: "legacy", id: row.data.id, date: day(row.data.watchedAt) });
+            else if (row.kind === "series") setEditing({ kind: "series", id: row.data.id, date: day(row.data.endedAt) });
           };
           const label = row.kind === "session" ? `${row.data.season} ${en ? "season" : "сезон"} · ${episodes(row.data)}`
             : row.kind === "season" ? `${en ? "Season" : "Сезон"} ${row.data.seasonNumber} ${en ? "finished" : "закончен"}${row.data.rating != null ? ` · ★ ${formatRating(row.data.rating, locale)}` : ""}`
             : row.kind === "series" ? (en ? "Series finished" : "Сериал досмотрен")
             : (en ? "Viewing (older record)" : "Просмотр (старая запись)");
           return <li key={row.key} className={`tcRowKind ${row.kind}`}>
-            {row.kind === "series"
-              ? <div className="tcRow static"><strong>{pretty(row.date)}</strong><span>{label}</span><i aria-hidden="true">✓</i></div>
-              : <button type="button" className="tcRow" onClick={open}><strong>{pretty(row.date)}</strong><span>{label}</span><Pencil /></button>}
+            <button type="button" className="tcRow" onClick={open}><strong>{pretty(row.date)}</strong><span>{label}</span><Pencil /></button>
           </li>;
         })}
       </ul>
-      {timeline.length > 5 && <button type="button" className="tcLink" onClick={() => setShowAll((value) => !value)}>{showAll ? (en ? "Show less" : "Свернуть") : (en ? `Show all (${timeline.length})` : `Показать всё (${timeline.length})`)}</button>}
     </section>
   </>;
 }

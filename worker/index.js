@@ -232,6 +232,33 @@ async function setSeriesFinished(request, env, movieId, finished) {
   }
   return journalResponse(env, movieId);
 }
+// "Series finished" is an ordinary history entry: its date can be corrected, and
+// it can be taken back (marked by mistake, or a new season came out). Taking it
+// back folds a later open cycle into it, so the series has one continuous run.
+async function editSeriesFinish(request, env, movieId, cycleId) {
+  await requireSeries(env, movieId);
+  const data = await readJson(request);
+  const day = validateViewingDay(data.endedAt);
+  const cycle = await env.DB.prepare("SELECT id, started_at FROM series_cycles WHERE id=? AND movie_id=? AND outcome!='watching'").bind(cycleId, movieId).first();
+  if (!cycle) return json({ error: "Finished series entry not found." }, 404);
+  await env.DB.prepare("UPDATE series_cycles SET ended_at=? WHERE id=?").bind(day < cycle.started_at ? cycle.started_at : day, cycleId).run();
+  return journalResponse(env, movieId);
+}
+async function undoSeriesFinish(env, movieId, cycleId) {
+  await requireSeries(env, movieId);
+  const cycle = await env.DB.prepare("SELECT id, started_at FROM series_cycles WHERE id=? AND movie_id=? AND outcome!='watching'").bind(cycleId, movieId).first();
+  if (!cycle) return json({ error: "Finished series entry not found." }, 404);
+  const open = await env.DB.prepare("SELECT id, started_at FROM series_cycles WHERE movie_id=? AND outcome='watching'").bind(movieId).first();
+  const steps = [];
+  if (open) {
+    steps.push(env.DB.prepare("UPDATE season_viewings SET cycle_id=? WHERE cycle_id=?").bind(cycleId, open.id));
+    steps.push(env.DB.prepare("DELETE FROM series_cycles WHERE id=?").bind(open.id));
+  }
+  steps.push(env.DB.prepare("UPDATE series_cycles SET outcome='watching', ended_at=NULL, started_at=MIN(started_at, ?) WHERE id=?")
+    .bind(open ? open.started_at : cycle.started_at, cycleId));
+  await env.DB.batch(steps);
+  return journalResponse(env, movieId);
+}
 async function editSeasonEntry(request, env, movieId, entryId) {
   await requireSeries(env, movieId);
   const data = await readJson(request);
@@ -1641,6 +1668,9 @@ async function handleApi(request, env) {
   if (journalMatch && request.method === "POST" && journalMatch[2] === "log") return logEpisodes(request, env, Number(journalMatch[1]));
   if (journalMatch && request.method === "POST" && journalMatch[2] === "finish") return setSeriesFinished(request, env, Number(journalMatch[1]), true);
   if (journalMatch && request.method === "POST" && journalMatch[2] === "reopen") return setSeriesFinished(request, env, Number(journalMatch[1]), false);
+  const journalCycleMatch = url.pathname.match(/^\/api\/movies\/(\d+)\/journal\/finished\/(\d+)$/);
+  if (journalCycleMatch && request.method === "PATCH") return editSeriesFinish(request, env, Number(journalCycleMatch[1]), Number(journalCycleMatch[2]));
+  if (journalCycleMatch && request.method === "DELETE") return undoSeriesFinish(env, Number(journalCycleMatch[1]), Number(journalCycleMatch[2]));
   const journalSeasonMatch = url.pathname.match(/^\/api\/movies\/(\d+)\/journal\/seasons\/(\d+)$/);
   if (journalSeasonMatch && request.method === "PATCH") return editSeasonEntry(request, env, Number(journalSeasonMatch[1]), Number(journalSeasonMatch[2]));
   if (journalSeasonMatch && request.method === "DELETE") {

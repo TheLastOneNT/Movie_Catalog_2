@@ -23,7 +23,7 @@ test("series record supports season and period with rating",()=>{
  assert.match(worker,/if\(!finish&&rating!==null\)/);
  assert.match(worker,/async function logEpisodes/);
  assert.match(worker,/async function editSeasonEntry/);
- assert.match(card,/seasonFinished: form.seasonFinished, rating: form.seasonFinished \? form.rating : null/);
+ assert.match(card,/seasonFinished: form.outcome !== "episodes", rating: form.outcome !== "episodes" \? form.rating : null/);
 });
 test("v5 backup includes cycle separation and per-viewing ratings",()=>{
  assert.match(worker,/schemaVersion: 5/);

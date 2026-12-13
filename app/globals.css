@@ -1200,3 +1200,24 @@ html, body { overflow-x: hidden; overflow-x: clip; overscroll-behavior-x: none; 
   .tcPoster { width: 92px; }
   .tcHeroText h2 { font-size: 23px; }
 }
+
+/* Title card v7.1: tap pickers instead of −/+ steppers */
+.tcFieldLabel { margin: 4px 0 -2px; color: rgba(255,255,255,.55); font-size: 12px; letter-spacing: .02em; }
+.tcPills { display: flex; flex-wrap: wrap; gap: 8px; padding: 2px 1px 4px; max-width: 100%; }
+.tcPills::-webkit-scrollbar { display: none; }
+.tcPills button { flex: 0 0 auto; min-width: 44px; height: 44px; padding: 0 12px; border-radius: 999px; border: 1px solid rgba(255,255,255,.12); background: rgba(255,255,255,.04); color: rgba(255,255,255,.85); font-size: 16px; font-weight: 600; cursor: pointer; transition: background .15s, border-color .15s, color .15s; }
+.tcPills button.known { border-color: rgba(214,173,99,.35); }
+.tcPills button.on { background: var(--gold); border-color: var(--gold); color: #17130d; }
+.tcPills button.add { color: var(--gold-bright); border-style: dashed; }
+.tcEpisodes { display: grid; gap: 8px; }
+.tcEpisodeGrid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; }
+.tcEpisodeGrid button { height: 42px; min-width: 0; border-radius: 12px; border: 1px solid rgba(255,255,255,.1); background: rgba(255,255,255,.035); color: rgba(255,255,255,.85); font-size: 15px; font-variant-numeric: tabular-nums; cursor: pointer; transition: background .12s, color .12s; }
+.tcEpisodeGrid button.seen { color: rgba(255,255,255,.4); background: transparent; border-style: dashed; }
+.tcEpisodeGrid button.on { background: rgba(214,173,99,.28); border-color: rgba(214,173,99,.55); color: #fff; }
+.tcEpisodeGrid button.start, .tcEpisodeGrid button.end { background: var(--gold); border-color: var(--gold); color: #17130d; font-weight: 700; }
+.tcEpisodeHint { display: flex; justify-content: space-between; align-items: center; gap: 10px; color: rgba(255,255,255,.5); font-size: 12px; }
+.tcEpisodeHint .tcLink { flex: 0 0 auto; }
+.tcSegmented { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; padding: 4px; border-radius: 14px; background: rgba(255,255,255,.05); }
+.tcSegmented button { min-width: 0; min-height: 40px; padding: 6px 4px; border: 0; border-radius: 10px; background: transparent; color: rgba(255,255,255,.7); font-size: 13px; line-height: 1.15; cursor: pointer; transition: background .15s, color .15s; }
+.tcSegmented button.on { background: #2b2a30; color: var(--gold-bright); box-shadow: 0 1px 3px rgba(0,0,0,.4); font-weight: 600; }
+.tcEarlier { display: block; margin: 0 auto 6px; }
