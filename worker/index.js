@@ -1116,6 +1116,21 @@ async function reviseWatchRating(request,env,movieId,entryId) {
   await registerRating(env,movieId,rating,"watch",entryId);
   return json({events:await listViewingEvents(env,movieId),movie:await getCatalogMovie(env,movieId)});
 }
+// Correct a mistyped viewing date. The rating stays with the viewing; the
+// current rating and "last watched" are re-derived because order may change.
+async function reviseWatchDate(request,env,movieId,entryId) {
+  const data = await readJson(request);
+  const watchedAt = validateWatchDate(data.date);
+  const row = await env.DB.prepare("SELECT id FROM watch_history WHERE id=? AND movie_id=?").bind(entryId,movieId).first();
+  if (!row) return json({error:"Viewing not found."},404);
+  const clash = await env.DB.prepare("SELECT id FROM watch_history WHERE movie_id=? AND watched_at=? AND id<>?")
+    .bind(movieId,watchedAt,entryId).first();
+  if (clash) return json({error:"There is already a viewing on this date.",code:"duplicate_date"},409);
+  await env.DB.prepare("UPDATE watch_history SET watched_at=? WHERE id=? AND movie_id=?").bind(watchedAt,entryId,movieId).run();
+  await refreshCurrentRating(env,movieId);
+  await refreshViewingSummary(env,movieId);
+  return json({events:await listViewingEvents(env,movieId),movie:await getCatalogMovie(env,movieId)});
+}
 async function refreshViewingSummary(env, movieId) {
   const last = await env.DB.prepare(
     "SELECT MAX(watched_at) AS latest, COUNT(*) AS total FROM watch_history WHERE movie_id = ?",
@@ -1343,8 +1358,12 @@ async function restoreBackup(env, snapshot) {
 async function listViewings(env) {
   const [films, seasons] = await Promise.all([
     env.DB.prepare("SELECT movie_id AS movieId, watched_at AS watchedAt, rating FROM watch_history ORDER BY watched_at DESC").all(),
-    env.DB.prepare(`SELECT movie_id AS movieId, season_number AS seasonNumber, finished_at AS finishedAt, rating
-      FROM season_viewings WHERE finished_at IS NOT NULL ORDER BY finished_at DESC`).all(),
+    // Every season, unfinished too: the calendar draws "started – finished" spans.
+    // A season left unfinished in a stopped cycle ends where the cycle ended.
+    env.DB.prepare(`SELECT sv.movie_id AS movieId, sv.season_number AS seasonNumber, sv.started_at AS startedAt,
+      sv.finished_at AS finishedAt, sv.rating, sc.outcome AS cycleOutcome, sc.ended_at AS cycleEndedAt
+      FROM season_viewings sv LEFT JOIN series_cycles sc ON sc.id=sv.cycle_id
+      ORDER BY COALESCE(sv.finished_at,sv.started_at) DESC`).all(),
   ]);
   return { films: films.results || [], seasons: seasons.results || [] };
 }
@@ -1435,6 +1454,9 @@ async function handleApi(request, env) {
   const watchRatingMatch = url.pathname.match(/^\/api\/movies\/(\d+)\/watches\/(\d+)\/rating$/);
   if (watchRatingMatch && request.method === "PATCH")
     return reviseWatchRating(request,env,Number(watchRatingMatch[1]),Number(watchRatingMatch[2]));
+  const watchDateMatch = url.pathname.match(/^\/api\/movies\/(\d+)\/watches\/(\d+)\/date$/);
+  if (watchDateMatch && request.method === "PATCH")
+    return reviseWatchDate(request,env,Number(watchDateMatch[1]),Number(watchDateMatch[2]));
   const historyMatch = url.pathname.match(/^\/api\/movies\/(\d+)\/history$/);
   if (historyMatch && request.method === "GET") {
     return getWatchHistory(env, Number(historyMatch[1]));

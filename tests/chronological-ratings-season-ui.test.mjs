@@ -27,8 +27,10 @@ test("season viewings are listed by dates rather than season number",()=>{
   assert.match(worker,/ORDER BY COALESCE\(finished_at,started_at\) DESC,started_at DESC,id DESC/);
 });
 test("watch history shows date and compact editable rating in same row",()=>{
-  assert.equal((page.match(/className="watchEventLine"/g)||[]).length,2);
-  assert.equal((page.match(/className="watchEventRatingSelect"/g)||[]).length,2);
+  // Both history lists (films and earlier series dates) share one row component.
+  assert.equal((page.match(/<WatchEventRow /g)||[]).length,2);
+  assert.equal((page.match(/className="watchEventLine"/g)||[]).length,1);
+  assert.equal((page.match(/className="watchEventRatingSelect"/g)||[]).length,1);
   assert.doesNotMatch(page,/className="watchEventRating"><Stars/);
   assert.match(css,/\.historyPanel \.watchEventLine \{ display:flex;/);
 });
@@ -44,5 +46,5 @@ test("one grouped series calendar selects a date range with fast year/month choi
 
 test("season selector and compact history use one row",()=>{
   assert.match(page,/Array.from\(\{length:30\}/);
-  assert.equal((page.match(/className="watchEventRatingSelect"/g)||[]).length,2);
+  assert.equal((page.match(/className="watchEventRatingSelect"/g)||[]).length,1);
 });

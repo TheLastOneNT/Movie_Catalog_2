@@ -974,8 +974,7 @@ img { display: block; max-width: 100%; }
 .statsPeriodNav button { width: 40px; height: 40px; display: grid; place-items: center; border: 1px solid rgba(214,173,99,.38); border-radius: 50%; background: transparent; color: var(--gold-bright); cursor: pointer; }
 .statsPeriodNav button:disabled { opacity: .3; cursor: default; }
 .statsRange { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 0 0 16px; }
-.statsRange label { display: grid; gap: 6px; color: var(--muted); font-size: 12px; }
-.statsRange input { min-height: 42px; width: 100%; min-width: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: #0e0e12; color: var(--text); font: inherit; font-size: 15px; color-scheme: dark; }
+.statsRange label { display: grid; gap: 6px; min-width: 0; color: var(--muted); font-size: 12px; }
 .statsNotice { margin: 18px 0; color: #b1adb0; font-size: 14px; }
 .statsNotice button { margin-left: 8px; border: 1px solid rgba(214,173,99,.38); border-radius: 6px; padding: 6px 10px; background: transparent; color: var(--gold-bright); cursor: pointer; }
 .statsTiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
@@ -1035,3 +1034,32 @@ img { display: block; max-width: 100%; }
   .statsBars { height: 150px; gap: 2px; }
   .statsBarLabel, .statsBarValue { font-size: 10px; }
 }
+
+/* Viewing history: tap a date to correct it. */
+.historyPanel ul { max-height: 300px; }
+.historyPanel .watchEventDate { display: inline-flex; flex: 1 1 auto; min-width: 0; align-items: center; gap: 6px; min-height: 40px; padding: 0; border: 0; background: transparent; color: #e9e2dc; text-align: left; cursor: pointer; }
+.historyPanel .watchEventDate strong { overflow: hidden; text-overflow: ellipsis; }
+.historyPanel .watchEventDate svg { flex: 0 0 auto; color: var(--gold); opacity: .8; }
+.historyPanel .watchEvent .watchEventRemove { min-width: 0; padding: 0 10px; }
+.historyPanel .watchEvent.editing { display: block; }
+.watchEventEdit { display: grid; gap: 8px; min-width: 0; }
+.watchEventEditActions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.watchEvent .watchEventEditActions button { min-width: 0; min-height: 42px; border-radius: 6px; font-size: 13px; cursor: pointer; }
+.watchEventEditActions .watchEventSave { border: 0; background: var(--gold); color: #17140e; font-weight: 650; }
+.watchEventEditActions .watchEventSave:disabled { opacity: .5; }
+.watchEventEditActions .watchEventCancel { border: 1px solid var(--line); background: transparent; color: #c3c0bc; }
+.historyPanel p.watchEventError { margin: 0; color: #f0b2aa; font-size: 12px; }
+/* Series in progress: one thin line through the days a season was being watched. */
+.statsDaySpans { position: absolute; z-index: 1; left: 0; right: 0; bottom: 3px; display: grid; gap: 2px; pointer-events: none; }
+.statsDaySpans i { display: block; height: 3px; background: rgba(143,185,150,.85); }
+.statsDaySpans i.start { margin-left: 5px; border-radius: 3px 0 0 3px; }
+.statsDaySpans i.end { margin-right: 5px; border-radius: 0 3px 3px 0; }
+.statsDaySpans i.ongoing { background: rgba(143,185,150,.55); }
+.statsDay:has(.statsDaySpans):not(.hasViews) { color: #d6d3cf; cursor: pointer; }
+.statsLegend { display: flex; align-items: center; gap: 8px; margin: 10px 0 0; color: var(--muted); font-size: 12px; }
+.statsLegend i { width: 22px; height: 3px; border-radius: 3px; background: rgba(143,185,150,.85); }
+.statsSpanItem img { opacity: .75; }
+.statsRangeCaption { display: block; }
+.statsRange .viewingDateField { height: 44px; }
+.statsBackdrop, .statsSheet { overflow-x: hidden; }
+.statsSheet { max-width: 100%; }
