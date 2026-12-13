@@ -6,6 +6,7 @@ const server=await readFile(new URL("../worker/index.js",import.meta.url),"utf8"
 const ui=await readFile(new URL("../app/page.js",import.meta.url),"utf8");
 const css=await readFile(new URL("../app/globals.css",import.meta.url),"utf8");
 const migration=await readFile(new URL("../migrations/0005_series_cycles.sql",import.meta.url),"utf8");
+const card = await readFile(new URL("../app/title-card.js", import.meta.url), "utf8");
 const season=(id,seasonNumber,rating,finishedAt,startedAt=finishedAt)=>({id,seasonNumber,rating,finishedAt,startedAt});
 test("five rated seasons of six count when a cycle is stopped",()=>{
  assert.deepEqual(averageRatedSeasons([
@@ -25,7 +26,8 @@ test("unfinished season contributes no rating, even if started",()=>{
    {average:null,ratedSeasons:0});
 });
 test("server requires explicit cycle closure for headline rating",()=>{
- assert.match(server,/sc.outcome IN \('completed','stopped'\)/);
+ // Cycles are kept for history and "series finished", but no longer drive the rating.
+ assert.match(server,/async function cycleForSeason/);
  assert.match(server,/async function closeSeriesCycle/);
  assert.match(server,/input.outcome/);
  assert.match(server,/Number\(existing\?\.rated\)/);
@@ -36,10 +38,10 @@ test("migration preserves old seasons under a single labelled legacy cycle",()=>
  assert.match(migration,/UPDATE season_viewings SET cycle_id=/);
  assert.doesNotMatch(migration,/DROP TABLE|DELETE FROM/);
 });
-test("UI groups dates per viewing cycle and offers two stop outcomes",()=>{
- assert.match(ui,/className="seriesCycle"/);
- assert.match(ui,/closeCycle\(cycle.id,"completed"\)/);
- assert.match(ui,/closeCycle\(cycle.id,"stopped"\)/);
+test("UI hides cycles: series is finished or continued with one tap",()=>{
+ assert.match(card,/\/journal\/finish/);
+ assert.match(card,/\/journal\/reopen/);
+ assert.doesNotMatch(card,/cycle\.id,"stopped"|Цикл просмотра/);
 });
 test("one calendar widget serves both add and detail, with required add score",()=>{
  assert.match(ui,/function ViewingDateField/);

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 const page = await readFile(new URL("../app/page.js", import.meta.url),"utf8");
 const css = await readFile(new URL("../app/globals.css", import.meta.url),"utf8");
+const card = await readFile(new URL("../app/title-card.js", import.meta.url), "utf8");
 test("catalog displays ratings, watched marks and watchlist badges without interactive overlays",()=>{
  assert.match(page,/className=\{rating \? "cardRatingBadge" : watched \? "cardRatingBadge viewed" : "cardRatingBadge watchlist"\}/);
  assert.doesNotMatch(page,/className="cardQuickActions"/);
@@ -21,6 +22,6 @@ test("favorite features are hidden without data deletion",()=>{
  assert.doesNotMatch(page,/fiveStarCount/);
 });
 test("ratings cannot be manually overridden in film detail",()=>{
- assert.match(page,/className="seriesAverageRating"/);
+ assert.match(card,/className=\{rating == null \? "tcRating empty" : "tcRating"\}/);
  assert.doesNotMatch(page,/onChange=\{\(rating\) => updateSharedRating\(selected\.id,rating\)\}/);
 });

@@ -139,6 +139,116 @@ async function saveEpisodeSession(request, env, movieId, sessionId = null) {
   }
   return json({ sessions: await listEpisodeSessions(env, movieId) });
 }
+// ---- Series journal: one model for the card. Episodes are logged as sessions;
+// seasons and viewing cycles are maintained automatically from them, so the
+// person never manages "cycles" by hand. A series rating is the average of the
+// latest rating of each season (see EFFECTIVE_RATING_SQL).
+async function seriesJournal(env, movieId) {
+  const [sessions, seasons, cycles, legacy] = await Promise.all([
+    listEpisodeSessions(env, movieId),
+    listSeasonViewings(env, movieId),
+    env.DB.prepare(`SELECT id, started_at AS startedAt, ended_at AS endedAt, outcome FROM series_cycles
+      WHERE movie_id=? ORDER BY COALESCE(ended_at,'9999') DESC, id DESC`).bind(movieId).all(),
+    listViewingEvents(env, movieId),
+  ]);
+  return { sessions, seasons, cycles: cycles.results || [], legacy };
+}
+async function journalResponse(env, movieId) {
+  await refreshCurrentRating(env, movieId);
+  await refreshViewingSummary(env, movieId);
+  return json({ ...(await seriesJournal(env, movieId)), movie: await getCatalogMovie(env, movieId) });
+}
+async function requireSeries(env, movieId) {
+  const movie = await env.DB.prepare("SELECT id FROM movies WHERE id=? AND category='series'").bind(movieId).first();
+  if (!movie) throw new ValidationError("Series not found.");
+}
+// The cycle a newly logged season belongs to: the open one; otherwise the
+// latest one is reopened when it lacks this season or left it unfinished
+// (continuing, e.g. a new season came out); otherwise a rewatch starts.
+async function cycleForSeason(env, movieId, season, day) {
+  const open = await env.DB.prepare("SELECT id FROM series_cycles WHERE movie_id=? AND outcome='watching'").bind(movieId).first();
+  if (open) return open.id;
+  const latest = await env.DB.prepare(`SELECT id FROM series_cycles WHERE movie_id=?
+    ORDER BY COALESCE(ended_at,started_at) DESC, id DESC LIMIT 1`).bind(movieId).first();
+  if (latest) {
+    const done = await env.DB.prepare(`SELECT id FROM season_viewings WHERE cycle_id=? AND season_number=? AND finished_at IS NOT NULL`)
+      .bind(latest.id, season).first();
+    if (!done) {
+      await env.DB.prepare("UPDATE series_cycles SET outcome='watching', ended_at=NULL WHERE id=?").bind(latest.id).run();
+      return latest.id;
+    }
+  }
+  const created = await env.DB.prepare("INSERT INTO series_cycles(movie_id,started_at,outcome) VALUES (?,?,'watching')").bind(movieId, day).run();
+  return created.meta.last_row_id;
+}
+async function logEpisodes(request, env, movieId) {
+  await requireSeries(env, movieId);
+  const data = await readJson(request);
+  const value = validateEpisodeSession(data);
+  const seasonFinished = data.seasonFinished === true;
+  const rating = seasonFinished ? validateViewingRating(data.rating ?? null) : null;
+  const seriesFinished = seasonFinished && data.seriesFinished === true;
+  await ensureSessionsTable(env);
+  await env.DB.prepare(`INSERT INTO episode_sessions(movie_id, watched_on, season_number, episode_from, episode_to)
+    VALUES (?,?,?,?,?)`).bind(movieId, value.date, value.season, value.from, value.to).run();
+  const cycleId = await cycleForSeason(env, movieId, value.season, value.date);
+  let entry = await env.DB.prepare(`SELECT id, started_at AS startedAt, finished_at AS finishedAt FROM season_viewings
+    WHERE cycle_id=? AND season_number=? ORDER BY id DESC LIMIT 1`).bind(cycleId, value.season).first();
+  if (!entry) {
+    const created = await env.DB.prepare(`INSERT INTO season_viewings(movie_id,cycle_id,season_number,started_at,finished_at,rating)
+      VALUES (?,?,?,?,?,?)`).bind(movieId, cycleId, value.season, value.date, seasonFinished ? value.date : null, rating).run();
+    entry = { id: created.meta.last_row_id, startedAt: value.date };
+  } else {
+    const start = value.date < entry.startedAt ? value.date : entry.startedAt;
+    if (seasonFinished) {
+      const finish = value.date < start ? start : value.date;
+      await env.DB.prepare("UPDATE season_viewings SET started_at=?, finished_at=?, rating=? WHERE id=?").bind(start, finish, rating, entry.id).run();
+    } else if (start !== entry.startedAt) {
+      await env.DB.prepare("UPDATE season_viewings SET started_at=? WHERE id=?").bind(start, entry.id).run();
+    }
+  }
+  if (seasonFinished) await registerRating(env, movieId, rating, "season", entry.id);
+  await env.DB.prepare("UPDATE series_cycles SET started_at=? WHERE id=? AND started_at>?").bind(value.date, cycleId, value.date).run();
+  if (seriesFinished) {
+    await env.DB.prepare("UPDATE series_cycles SET outcome='completed', ended_at=MAX(?, started_at) WHERE id=?").bind(value.date, cycleId).run();
+  }
+  return journalResponse(env, movieId);
+}
+async function setSeriesFinished(request, env, movieId, finished) {
+  await requireSeries(env, movieId);
+  if (finished) {
+    const data = await readJson(request);
+    const day = validateViewingDay(data.date);
+    const open = await env.DB.prepare("SELECT id FROM series_cycles WHERE movie_id=? AND outcome='watching'").bind(movieId).first();
+    if (!open) return json({ error: "Nothing is being watched right now." }, 409);
+    await env.DB.prepare("UPDATE series_cycles SET outcome='completed', ended_at=MAX(?, started_at) WHERE id=?").bind(day, open.id).run();
+  } else {
+    const open = await env.DB.prepare("SELECT id FROM series_cycles WHERE movie_id=? AND outcome='watching'").bind(movieId).first();
+    if (!open) {
+      const latest = await env.DB.prepare(`SELECT id FROM series_cycles WHERE movie_id=? AND outcome!='watching'
+        ORDER BY ended_at DESC, id DESC LIMIT 1`).bind(movieId).first();
+      if (latest) await env.DB.prepare("UPDATE series_cycles SET outcome='watching', ended_at=NULL WHERE id=?").bind(latest.id).run();
+    }
+  }
+  return journalResponse(env, movieId);
+}
+async function editSeasonEntry(request, env, movieId, entryId) {
+  await requireSeries(env, movieId);
+  const data = await readJson(request);
+  const start = validateViewingDay(data.startedAt);
+  const finish = data.finishedAt ? validateViewingDay(data.finishedAt) : null;
+  if (finish && finish < start) throw new ValidationError("The end date must not precede the start.");
+  const rating = finish ? validateViewingRating(data.rating ?? null) : null;
+  const season = Number(data.season);
+  if (!Number.isInteger(season) || season < 1 || season > 200) throw new ValidationError("Season must be 1–200.");
+  const row = await env.DB.prepare("SELECT id FROM season_viewings WHERE id=? AND movie_id=?").bind(entryId, movieId).first();
+  if (!row) return json({ error: "Season not found." }, 404);
+  await env.DB.prepare("UPDATE season_viewings SET season_number=?, started_at=?, finished_at=?, rating=? WHERE id=?")
+    .bind(season, start, finish, rating, entryId).run();
+  await registerRating(env, movieId, rating, "season", entryId);
+  return journalResponse(env, movieId);
+}
+
 async function deleteEpisodeSession(env, movieId, sessionId) {
   await ensureSessionsTable(env);
   const result = await env.DB.prepare("DELETE FROM episode_sessions WHERE id=? AND movie_id=?").bind(sessionId, movieId).run();
@@ -192,24 +302,17 @@ function assertSameOrigin(request, url) {
 // Movies show the rating of their latest *rated* viewing: an unrated rewatch
 // no longer hides the score the household gave earlier.
 // Ratings are derived exclusively from dated viewing records.
-// A series' published rating is computed from its most recently completed
-// viewing cycle. An active rewatch cannot silently overwrite the last result.
-// Inside each cycle, the latest RATED viewing of each season contributes once.
+// A series' rating is the average over its seasons of each season's latest
+// rated finished viewing (owner decision, Dec 2026): cycles do not matter.
 const EFFECTIVE_RATING_SQL = `(
   CASE WHEN m.category='series' THEN (
     SELECT ROUND(AVG(latest.rating),1) FROM (
-      SELECT sv.cycle_id, sv.rating, ROW_NUMBER() OVER (
-        PARTITION BY sv.cycle_id,sv.season_number
+      SELECT sv.rating, ROW_NUMBER() OVER (
+        PARTITION BY sv.season_number
         ORDER BY sv.finished_at DESC,sv.started_at DESC,sv.id DESC
       ) AS ranking FROM season_viewings sv
       WHERE sv.movie_id=m.id AND sv.finished_at IS NOT NULL AND sv.rating IS NOT NULL
-    ) latest WHERE latest.cycle_id = (
-      SELECT sc.id FROM series_cycles sc
-      WHERE sc.movie_id=m.id AND sc.outcome IN ('completed','stopped')
-        AND EXISTS (SELECT 1 FROM season_viewings sv
-          WHERE sv.cycle_id=sc.id AND sv.rating IS NOT NULL AND sv.finished_at IS NOT NULL)
-      ORDER BY sc.ended_at DESC,sc.id DESC LIMIT 1
-    ) AND latest.ranking=1
+    ) latest WHERE latest.ranking=1
   ) ELSE (
     SELECT wh.rating FROM watch_history wh WHERE wh.movie_id=m.id AND wh.rating IS NOT NULL
     ORDER BY substr(wh.watched_at,1,10) DESC,wh.id DESC LIMIT 1
@@ -1530,6 +1633,21 @@ async function handleApi(request, env) {
   const watchRatingMatch = url.pathname.match(/^\/api\/movies\/(\d+)\/watches\/(\d+)\/rating$/);
   if (watchRatingMatch && request.method === "PATCH")
     return reviseWatchRating(request,env,Number(watchRatingMatch[1]),Number(watchRatingMatch[2]));
+  const journalMatch = url.pathname.match(/^\/api\/movies\/(\d+)\/journal(?:\/(log|finish|reopen))?$/);
+  if (journalMatch && request.method === "GET" && !journalMatch[2]) {
+    await ensureSessionsTable(env);
+    return json(await seriesJournal(env, Number(journalMatch[1])));
+  }
+  if (journalMatch && request.method === "POST" && journalMatch[2] === "log") return logEpisodes(request, env, Number(journalMatch[1]));
+  if (journalMatch && request.method === "POST" && journalMatch[2] === "finish") return setSeriesFinished(request, env, Number(journalMatch[1]), true);
+  if (journalMatch && request.method === "POST" && journalMatch[2] === "reopen") return setSeriesFinished(request, env, Number(journalMatch[1]), false);
+  const journalSeasonMatch = url.pathname.match(/^\/api\/movies\/(\d+)\/journal\/seasons\/(\d+)$/);
+  if (journalSeasonMatch && request.method === "PATCH") return editSeasonEntry(request, env, Number(journalSeasonMatch[1]), Number(journalSeasonMatch[2]));
+  if (journalSeasonMatch && request.method === "DELETE") {
+    const response = await removeSeasonViewing(env, Number(journalSeasonMatch[1]), Number(journalSeasonMatch[2]));
+    if (!response.ok) return response;
+    return journalResponse(env, Number(journalSeasonMatch[1]));
+  }
   const sessionsMatch = url.pathname.match(/^\/api\/movies\/(\d+)\/sessions$/);
   if (sessionsMatch && request.method === "GET") return json({ sessions: await listEpisodeSessions(env, Number(sessionsMatch[1])) });
   if (sessionsMatch && request.method === "POST") return saveEpisodeSession(request, env, Number(sessionsMatch[1]));

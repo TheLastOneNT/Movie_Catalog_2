@@ -5,6 +5,7 @@ import { buildViewings, buildSeasonSpans, spansInPeriod, spansOnDay, periodBound
 
 const worker = await readFile(new URL("../worker/index.js", import.meta.url), "utf8");
 const page = await readFile(new URL("../app/page.js", import.meta.url), "utf8");
+const card = await readFile(new URL("../app/title-card.js", import.meta.url), "utf8");
 
 const movies = new Map([
   [1, { id: 1, title: "Начало", category: "movies" }],
@@ -93,7 +94,7 @@ test("a recorded viewing date can be corrected without losing its rating", () =>
   assert.match(worker, /\/watches\\\/\(\\d\+\)\\\/date\$/);
   assert.match(worker, /UPDATE watch_history SET watched_at=\? WHERE id=\? AND movie_id=\?/);
   assert.match(worker, /There is already a viewing on this date\./);
-  assert.match(page, /onDate=\{updateWatchDate\}/);
+  assert.match(card, /setError\(problem.status === 409/);
 });
 
 test("date fields use the overflow-safe shell everywhere", async () => {
@@ -126,5 +127,5 @@ test("episode sessions: own table created on demand, editable, in backups", asyn
   assert.match(worker, /DELETE FROM episode_sessions WHERE id=\? AND movie_id=\?/);
   assert.match(worker, /episodeSessions: sessionEntries\.results/);
   assert.match(worker, /"DELETE FROM episode_sessions", "DELETE FROM dismissed_catalog_alerts"/);
-  assert.match(page, /<EpisodeSessions key=/);
+  assert.match(card, /run\(`\/sessions\/\$\{editing.id\}`, "PATCH"/);
 });

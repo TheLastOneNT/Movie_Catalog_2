@@ -10,7 +10,7 @@ test("add and detail share the actual native date input, not month-only navigati
   assert.match(field,/<input type="date"/);
   assert.match(field,/onChange=\{\(event\)=>onChange\(event.target.value\)\}/);
   assert.doesNotMatch(field,/changeMonth|navigate\(|seasonCalendarGrid|monthIndex/);
-  assert.match(page,/language=\{language\} max=\{todayLocal\(\)\}/);
+  assert.match(page,/ui=\{\{ Stars, DateField: ViewingDateField, PosterImage \}\}/);
   assert.match(page,/language=\{labels.locale==="en-US"\?"en":"ru"\}/);
 });
 test("native date input fits stable full-width shell on iPhone",()=>{

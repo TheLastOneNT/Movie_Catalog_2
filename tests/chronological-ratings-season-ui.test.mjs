@@ -5,6 +5,7 @@ import { readFile } from "node:fs/promises";
 const worker = await readFile(new URL("../worker/index.js",import.meta.url),"utf8");
 const page = await readFile(new URL("../app/page.js",import.meta.url),"utf8");
 const css = await readFile(new URL("../app/globals.css",import.meta.url),"utf8");
+const card = await readFile(new URL("../app/title-card.js", import.meta.url), "utf8");
 
 test("films keep chronological latest viewing ratings",()=>{
   const start=worker.indexOf("const EFFECTIVE_RATING_SQL");
@@ -18,24 +19,23 @@ test("series average each season's most recent rated completed viewing",()=>{
   const sql=worker.slice(worker.indexOf("const EFFECTIVE_RATING_SQL"),worker.indexOf("function mapMovie("));
   assert.match(sql,/CASE WHEN m\.category='series' THEN/);
   assert.match(sql,/ROUND\(AVG\(latest\.rating\),1\)/);
-  assert.match(sql,/sc.outcome IN \(\x27completed\x27,\x27stopped\x27\)/);
-  assert.match(sql,/PARTITION BY sv.cycle_id,sv.season_number/);
+  // Owner decision (Dec 2026): series = average of each season's latest rating, cycles ignored.
+  assert.doesNotMatch(sql,/series_cycles/);
+  assert.match(sql,/PARTITION BY sv.season_number/);
   assert.match(sql,/latest\.ranking=1/);
 });
 
 test("season viewings are listed by dates rather than season number",()=>{
   assert.match(worker,/ORDER BY COALESCE\(finished_at,started_at\) DESC,started_at DESC,id DESC/);
 });
-test("watch history shows date and compact editable rating in same row",()=>{
-  // Both history lists (films and earlier series dates) share one row component.
-  assert.equal((page.match(/<WatchEventRow /g)||[]).length,2);
-  assert.equal((page.match(/className="watchEventLine"/g)||[]).length,1);
-  assert.equal((page.match(/className="watchEventRatingSelect"/g)||[]).length,1);
-  assert.doesNotMatch(page,/className="watchEventRating"><Stars/);
-  assert.match(css,/\.historyPanel \.watchEventLine \{ display:flex;/);
+test("watch history: one row per viewing, tap to edit date and rating in place",()=>{
+  assert.match(card,/className="tcRow"/);
+  assert.match(card,/\/watches\/\$\{editing.id\}\/date/);
+  assert.match(card,/\/watches\/\$\{editing.id\}\/rating/);
+  assert.match(css,/\.tcRow \{ display: grid;/);
 });
 test("one grouped series calendar selects a date range with fast year/month choice",()=>{
-  const range=page.slice(page.indexOf("function SeasonRangeCalendar("),page.indexOf("function SeasonTracker("));
+  const range=page.slice(page.indexOf("function SeasonRangeCalendar("),page.indexOf("function WatchEventRow(")>0?page.indexOf("function WatchEventRow("):page.indexOf("export default function Home("));
   assert.match(range,/className="seasonRangeTrigger"/);
   assert.match(range,/className="seasonCalendarGrid"/);
   assert.match(range,/className="seasonCalendarJump"/);
@@ -44,7 +44,7 @@ test("one grouped series calendar selects a date range with fast year/month choi
   assert.doesNotMatch(page,/CompactDateField/);
 });
 
-test("season selector and compact history use one row",()=>{
-  assert.match(page,/Array.from\(\{length:30\}/);
-  assert.equal((page.match(/className="watchEventRatingSelect"/g)||[]).length,1);
+test("series log uses steppers for season and episodes",()=>{
+  assert.match(card,/function Stepper/);
+  assert.match(card,/<Stepper value=\{form.season\}/);
 });
