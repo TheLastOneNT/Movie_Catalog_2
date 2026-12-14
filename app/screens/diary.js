@@ -18,15 +18,31 @@ function mergeSessions(items) {
     if (!row) { row = { ...item, episodeSet: [] }; byKey.set(key, row); out.push(row); }
     for (let episode = item.episodeFrom; episode <= item.episodeTo && episode <= 999; episode += 1) row.episodeSet.push(episode);
   }
-  return out;
+  // Episodes watched on the day a season ended belong to that season's record:
+  // "5 сезон закончен · серии 21–22", not two lines. Same for the series finale.
+  const folded = new Set();
+  for (const season of out.filter((item) => item.kind === "season")) {
+    const match = out.find((item) => item.kind === "session" && !folded.has(item) && item.movieId === season.movieId && item.date === season.date && item.season === season.season);
+    if (match) { season.episodeSet = match.episodeSet; folded.add(match); }
+  }
+  for (const series of out.filter((item) => item.kind === "series")) {
+    const match = out.find((item) => item.kind === "season" && !folded.has(item) && item.movieId === series.movieId && item.date === series.date);
+    if (match) { series.finale = match; folded.add(match); }
+  }
+  return out.filter((item) => !folded.has(item));
+}
+function episodesText(set) {
+  const unique = [...new Set(set || [])];
+  return unique.length === 1 ? `${unique[0]} серия` : `серии ${episodeRanges(unique)}`;
 }
 function itemLine(item) {
   if (item.kind === "film") return [CATEGORY[item.movie.category]?.one || "Фильм"];
   if (item.kind === "session") {
     const set = [...new Set(item.episodeSet || [])];
-    return [`${item.season} сезон`, set.length === 1 ? `${set[0]} серия` : `серии ${episodeRanges(set)}`];
+    return [`${item.season} сезон`, episodesText(set)];
   }
-  if (item.kind === "season") return [`Сезон ${item.season} закончен`];
+  if (item.kind === "season") return [`${item.season} сезон закончен`, ...(item.episodeSet?.length ? [episodesText(item.episodeSet)] : [])];
+  if (item.finale) return ["Сериал досмотрен", `${item.finale.season} сезон${item.finale.episodeSet?.length ? `, ${episodesText(item.finale.episodeSet)}` : ""}`];
   return ["Сериал досмотрен"];
 }
 // What was watched on a day, right in the calendar cell: "С5 21–22".
@@ -96,12 +112,6 @@ export default function DiaryScreen() {
     return [...map];
   }, [shown]);
 
-  const best = useMemo(() => {
-    const seen = new Set();
-    return period.filter((item) => typeof item.rating === "number" && (item.kind === "film" || item.kind === "season"))
-      .sort((a, b) => b.rating - a.rating || b.date.localeCompare(a.date))
-      .filter((item) => { if (seen.has(item.movieId)) return false; seen.add(item.movieId); return true; }).slice(0, 5);
-  }, [period]);
   const genreBars = useMemo(() => {
     const titles = new Set(period.filter((item) => item.kind !== "session" || true).map((item) => item.movieId));
     const counts = new Map();
@@ -193,16 +203,7 @@ export default function DiaryScreen() {
           </div>
         </section>}
 
-        {!day && (best.length > 0 || genreBars.length > 1) && <div className="cards two">
-          {best.length > 0 && <section className="card">
-            <h3>Лучшее за период</h3>
-            <div className="movieList">{best.map((item) => (
-              <button type="button" key={item.movieId} className="row" onClick={() => openMovie(item.movieId)}>
-                <Poster movie={item.movie} badge={false} />
-                <span className="rowText"><strong>{item.movie.title}</strong><small>{item.kind === "season" ? `Сезон ${item.season}` : CATEGORY[item.movie.category]?.one}</small></span>
-                <span className="rowTrail"><Rating value={item.rating} size={13} /></span>
-              </button>))}</div>
-          </section>}
+        {!day && genreBars.length > 1 && <div className="cards">
           {genreBars.length > 1 && <section className="card">
             <h3>Жанры<small>по названиям</small></h3>
             <div className="hbars">{genreBars.map(([name, total]) => (
@@ -223,7 +224,7 @@ export default function DiaryScreen() {
                 <button type="button" key={`${item.kind}-${item.movieId}-${item.season}-${index}`} className="diaryItem" onClick={() => openMovie(item.movieId)}>
                   <Poster movie={item.movie} badge={false} />
                   <span className="rowText"><strong>{item.movie.title}</strong><small>{itemLine(item).join(" · ")}</small></span>
-                  <span className="rowTrail">{typeof item.rating === "number" && <Rating value={item.rating} size={13} />}</span>
+                  <span className="rowTrail">{typeof (item.rating ?? item.finale?.rating) === "number" && <Rating value={item.rating ?? item.finale.rating} size={13} />}</span>
                 </button>
               ))}
             </div>

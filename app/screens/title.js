@@ -5,6 +5,7 @@ import { posterSrc } from "@/lib/posters";
 import { CATEGORY, VIEWINGS, EPISODES, count, dayOf, formatRating, prettyDay, relativeDay, todayLocal, russianError, agoText, episodeRanges } from "@/lib/format";
 import { movieGenres } from "@/lib/genres";
 import { nextEpisodeOf } from "@/lib/watching";
+import { advanceNext, airedSeasons, episodesIn, useTmdbSeasons } from "@/lib/tmdb-seasons";
 import { api, useApp } from "../ui/app-context";
 import { DateField, EpisodeGrid, Icon, Poster, Rating, SeasonPills, Segmented, Sheet, Stars, useToast } from "../ui/kit";
 import { TmdbMatchSheet } from "./add";
@@ -269,7 +270,9 @@ function SeriesPanel({ movie }) {
   const legacy = useMemo(() => (journal?.legacy || []).filter((item) => !hidden.includes(`w${item.id}`)), [journal, hidden]);
   const open = cycles.find((cycle) => cycle.outcome === "watching");
   const lastDone = cycles.find((cycle) => cycle.outcome === "completed");
-  const next = useMemo(() => nextEpisodeOf(sessions, seasons), [sessions, seasons]);
+  const tmdb = useTmdbSeasons(movie.id);
+  const aired = useMemo(() => airedSeasons(tmdb, todayLocal()), [tmdb]);
+  const next = useMemo(() => advanceNext(nextEpisodeOf(sessions, seasons), tmdb), [sessions, seasons, tmdb]);
   const known = useMemo(() => [...new Set([...seasons.map((entry) => entry.seasonNumber), ...sessions.map((item) => item.season)])].sort((a, b) => a - b), [seasons, sessions]);
 
   // Season cards: the latest entry for each season number.
@@ -280,24 +283,44 @@ function SeriesPanel({ movie }) {
       if (!prev || String(entry.finishedAt || "9999") > String(prev.finishedAt || "9999") || (!entry.finishedAt && prev.finishedAt)) map.set(entry.seasonNumber, entry);
     }
     for (const season of known) if (!map.has(season)) map.set(season, { seasonNumber: season, virtual: true });
+    // Seasons TMDB says are out but nobody has started yet.
+    for (const entry of aired) if (!map.has(entry.season)) map.set(entry.season, { seasonNumber: entry.season, virtual: true, fresh: true });
     return [...map.values()].sort((a, b) => a.seasonNumber - b.seasonNumber);
-  }, [seasons, known]);
+  }, [seasons, known, aired]);
+  const newSeason = useMemo(() => {
+    const top = Math.max(0, ...seasons.filter((entry) => entry.finishedAt).map((entry) => entry.seasonNumber));
+    return aired.find((entry) => entry.season > top)?.season || null;
+  }, [aired, seasons]);
 
+  // Episodes logged inside a finished season's dates are part of that season's
+  // record: they show inside it, not as separate history lines.
+  const seasonOwner = useMemo(() => {
+    const owner = new Map();
+    const done = seasons.filter((entry) => entry.finishedAt).sort((a, b) => String(a.finishedAt).localeCompare(String(b.finishedAt)));
+    for (const item of sessions) {
+      const day = dayOf(item.date);
+      const entry = done.find((row) => row.seasonNumber === item.season && dayOf(row.startedAt || row.finishedAt) <= day && day <= dayOf(row.finishedAt));
+      if (entry) owner.set(item.id, entry.id);
+    }
+    return owner;
+  }, [sessions, seasons]);
+  const sessionsOf = useCallback((entryId) => sessions.filter((item) => seasonOwner.get(item.id) === entryId)
+    .sort((a, b) => String(a.date).localeCompare(String(b.date)) || a.episodeFrom - b.episodeFrom), [sessions, seasonOwner]);
   const timeline = useMemo(() => {
     const rows = [
-      ...sessions.map((item) => ({ key: `s${item.id}`, kind: "session", date: dayOf(item.date), data: item })),
-      ...seasons.filter((entry) => entry.finishedAt).map((entry) => ({ key: `v${entry.id}`, kind: "season", date: dayOf(entry.finishedAt), data: entry })),
+      ...sessions.filter((item) => !seasonOwner.has(item.id)).map((item) => ({ key: `s${item.id}`, kind: "session", date: dayOf(item.date), data: item })),
+      ...seasons.filter((entry) => entry.finishedAt).map((entry) => ({ key: `v${entry.id}`, kind: "season", date: dayOf(entry.finishedAt), data: entry, episodes: sessionsOf(entry.id).flatMap((item) => range(item.episodeFrom, item.episodeTo)) })),
       ...cycles.filter((cycle) => cycle.outcome === "completed" && cycle.endedAt).map((cycle) => ({ key: `c${cycle.id}`, kind: "series", date: dayOf(cycle.endedAt), data: cycle })),
       ...legacy.map((item) => ({ key: `w${item.id}`, kind: "legacy", date: dayOf(item.watchedAt), data: item })),
     ];
     const order = { legacy: 0, session: 1, season: 2, series: 3 };
     return rows.sort((a, b) => a.date.localeCompare(b.date) || order[a.kind] - order[b.kind] || (a.data.id || 0) - (b.data.id || 0));
-  }, [sessions, seasons, cycles, legacy]);
+  }, [sessions, seasons, cycles, legacy, seasonOwner, sessionsOf]);
   const visible = showAll ? timeline : timeline.slice(-6);
 
   const lastSession = [...sessions].sort((a, b) => String(b.date).localeCompare(String(a.date)) || b.id - a.id)[0];
   const status = open
-    ? { tone: "live", text: lastSession ? `Смотрим · ${lastSession.season} сезон, ${lastSession.episodeFrom === lastSession.episodeTo ? `${lastSession.episodeTo} серия` : `серии ${lastSession.episodeFrom}–${lastSession.episodeTo}`}` : "Смотрим" }
+    ? { tone: "live", text: lastSession && seasonOwner.has(lastSession.id) ? `Смотрим · ${lastSession.season} сезон закончен` : lastSession ? `Смотрим · ${lastSession.season} сезон, ${lastSession.episodeFrom === lastSession.episodeTo ? `${lastSession.episodeTo} серия` : `серии ${lastSession.episodeFrom}–${lastSession.episodeTo}`}` : "Смотрим" }
     : lastDone ? { tone: "ok", text: `Досмотрели ${prettyDay(lastDone.endedAt, { year: true })}` } : { tone: "", text: "Ещё не начинали" };
 
   const quickLog = async () => {
@@ -343,7 +366,7 @@ function SeriesPanel({ movie }) {
       ) : (
         <>
           <button type="button" className="btn primary wide" disabled={offline} onClick={() => setSheet({ kind: "log" })}><Icon name="plus" size={20} stroke={2.2} /><span>Отметить серии</span></button>
-          <button type="button" className="linkButton" style={{ justifySelf: "start" }} disabled={busy || offline} onClick={async () => { setBusy(true); try { await run("/journal/reopen", "POST", {}); toast("Сериал снова в процессе"); } catch (error) { toast(russianError(error), { error: true }); } finally { setBusy(false); } }}>Вышел новый сезон? Смотрим дальше</button>
+          <button type="button" className="linkButton" style={{ justifySelf: "start" }} disabled={busy || offline} onClick={async () => { setBusy(true); try { await run("/journal/reopen", "POST", {}); toast("Сериал снова в процессе"); } catch (error) { toast(russianError(error), { error: true }); } finally { setBusy(false); } }}>{newSeason ? `Вышел ${newSeason} сезон — смотрим дальше` : "Вышел новый сезон? Смотрим дальше"}</button>
         </>
       )}
       {!open && !lastDone && !sessions.length && <p className="hint">Одно касание отмечает следующую серию сегодняшним днём. «Другие» — выбрать дату, сезон и несколько серий сразу.</p>}
@@ -354,12 +377,16 @@ function SeriesPanel({ movie }) {
       <div className="seasonGrid">
         {seasonCards.map((entry) => {
           const episodes = seasonEpisodes(sessions, entry.seasonNumber).length;
+          const total = episodesIn(tmdb, entry.seasonNumber);
           const done = Boolean(entry.finishedAt);
-          return <button type="button" key={entry.seasonNumber} className={`seasonCard ${done ? "done" : "live"}`} disabled={offline}
+          const fresh = entry.fresh && !episodes;
+          const detail = done ? (total ? count(total, EPISODES) : episodes ? count(episodes, EPISODES) : "")
+            : total ? `${episodes} из ${count(total, EPISODES)}` : episodes ? count(episodes, EPISODES) : "";
+          return <button type="button" key={entry.seasonNumber} className={`seasonCard ${done ? "done" : fresh ? "" : "live"}`} disabled={offline}
             onClick={() => entry.virtual ? setSheet({ kind: "log", season: entry.seasonNumber }) : setSheet({ kind: "season", entry })}>
             <b>Сезон {entry.seasonNumber}</b>
-            <small className="state">{done ? "✓ закончен" : "смотрим"}</small>
-            <small>{episodes ? count(episodes, EPISODES) : "серии не отмечены"}</small>
+            <small className="state">{done ? "✓ закончен" : fresh ? "не смотрели" : "смотрим"}</small>
+            {detail && <small>{detail}</small>}
             {entry.rating != null && <Rating value={entry.rating} size={12} />}
           </button>;
         })}
@@ -375,16 +402,17 @@ function SeriesPanel({ movie }) {
     </section>}
 
     {sheet?.kind === "log" && <EpisodeSheet title="Отметить серии" initial={{ date: todayLocal(), season: sheet.season || next.season, from: sheet.season ? Math.min(999, Math.max(0, ...seasonEpisodes(sessions, sheet.season)) + 1) : next.episode }}
-      sessions={sessions} known={known} withOutcome onClose={() => setSheet(null)}
+      sessions={sessions} known={known} tmdb={tmdb} withOutcome onClose={() => setSheet(null)}
       onSave={async (value) => {
         await run("/journal/log", "POST", { date: value.date, season: value.season, episodeFrom: value.from, episodeTo: value.to, seasonFinished: value.outcome !== "episodes", rating: value.outcome !== "episodes" ? value.rating : null, seriesFinished: value.outcome === "series" });
         setSheet(null);
         toast(value.outcome === "series" ? "Сериал досмотрен 🎉" : value.outcome === "season" ? `Сезон ${value.season} закончен` : "Серии отмечены");
       }} />}
     {sheet?.kind === "session" && <EpisodeSheet title="Серии" initial={{ date: dayOf(sheet.entry.date), season: sheet.entry.season, from: sheet.entry.episodeFrom, to: sheet.entry.episodeTo }}
-      sessions={sessions.filter((item) => item.id !== sheet.entry.id)} known={known} onClose={() => setSheet(null)} onDelete={() => removeRow(sheet.row)}
+      sessions={sessions.filter((item) => item.id !== sheet.entry.id)} known={known} tmdb={tmdb} onClose={() => setSheet(null)} onDelete={() => removeRow(sheet.row)}
       onSave={async (value) => { await run(`/sessions/${sheet.entry.id}`, "PATCH", { date: value.date, season: value.season, episodeFrom: value.from, episodeTo: value.to }); setSheet(null); }} />}
-    {sheet?.kind === "season" && <SeasonSheet entry={sheet.entry} known={known} episodes={seasonEpisodes(sessions, sheet.entry.seasonNumber)} onClose={() => setSheet(null)}
+    {sheet?.kind === "season" && <SeasonSheet entry={sheet.entry} known={known} episodes={seasonEpisodes(sessions, sheet.entry.seasonNumber)} own={sheet.entry.finishedAt ? sessionsOf(sheet.entry.id) : []}
+      onOpenSession={(item) => setSheet({ kind: "session", entry: item, row: { key: `s${item.id}`, kind: "session", data: item } })} onClose={() => setSheet(null)}
       onAddEpisodes={() => setSheet({ kind: "log", season: sheet.entry.seasonNumber })}
       onDelete={() => removeRow({ key: `v${sheet.entry.id}`, kind: "season", data: sheet.entry })}
       onSave={async (value) => { await run(`/journal/seasons/${sheet.entry.id}`, "PATCH", value); setSheet(null); }} />}
@@ -413,13 +441,13 @@ function TimelineRow({ row, onOpen, disabled }) {
   return (
     <button type="button" className="tlRow" onClick={onOpen} disabled={disabled}>
       <span className={`tlIcon ${icon[1]}`}><Icon name={icon[0]} size={16} stroke={2} /></span>
-      <span className="tlText"><strong>{title}</strong><small>{sub}</small></span>
+      <span className="tlText"><strong>{title}</strong><small>{sub}</small>{row.episodes?.length > 0 && <small>{episodesLine(row.episodes)}</small>}</span>
       <span className="tlTrail">{data.rating != null && <Rating value={data.rating} size={13} />}<Icon name="right" size={16} /></span>
     </button>
   );
 }
 
-function EpisodeSheet({ title, initial, sessions, known, withOutcome = false, onSave, onClose, onDelete }) {
+function EpisodeSheet({ title, initial, sessions, known, tmdb = null, withOutcome = false, onSave, onClose, onDelete }) {
   const [date, setDate] = useState(initial.date || todayLocal());
   const [season, setSeason] = useState(initial.season || 1);
   const [range, setRange] = useState([initial.from || 1, initial.to || initial.from || 1]);
@@ -428,6 +456,7 @@ function EpisodeSheet({ title, initial, sessions, known, withOutcome = false, on
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const seen = seasonEpisodes(sessions, season);
+  const total = episodesIn(tmdb, season);
   const pickSeason = (value) => {
     setSeason(value);
     const watched = seasonEpisodes(sessions, value);
@@ -445,9 +474,10 @@ function EpisodeSheet({ title, initial, sessions, known, withOutcome = false, on
       footer={<button type="button" className="btn primary wide" disabled={busy || !date} onClick={submit}>{busy ? <span className="spinner" /> : withOutcome ? `Отметить ${label}` : "Сохранить"}</button>}>
       <div className="sheetStack">
         <div className="field"><span>Когда</span><DateField value={date} onChange={setDate} label="Дата" /></div>
-        <div className="field"><span>Сезон</span><SeasonPills value={season} known={known} onChange={pickSeason} /></div>
-        <div className="field"><span>Серии {seen.length > 0 && <span style={{ fontWeight: 450 }}>· зелёные уже отмечены ({episodeRanges(seen)})</span>}</span>
-          <EpisodeGrid from={range[0]} to={range[1]} seen={seen} onChange={(from, to) => setRange([from, to])} /></div>
+        <div className="field"><span>Сезон</span><SeasonPills value={season} known={known} max={Math.max(0, ...airedSeasons(tmdb, todayLocal()).map((entry) => entry.season))} onChange={pickSeason} /></div>
+        <div className="field"><span className="fieldRow"><span>Серии {seen.length > 0 && <span style={{ fontWeight: 450 }}>· зелёные уже отмечены</span>}</span>
+          {total && withOutcome && <button type="button" className="linkButton" onClick={() => { const top = seen.length ? Math.max(...seen) : 0; setRange([top < total ? top + 1 : 1, total]); if (outcome === "episodes") setOutcome("season"); }}>{seen.length && Math.max(...seen) < total ? "До конца сезона" : "Весь сезон"}</button>}</span>
+          <EpisodeGrid key={`${season}-${total || 0}`} from={range[0]} to={range[1]} seen={seen} total={total} onChange={(from, to) => setRange([from, to])} /></div>
         {withOutcome && <div className="field"><span>Это был</span>
           <div className="chips" role="radiogroup" aria-label="Итог">
             {[["episodes", "Просто серии"], ["season", "Финал сезона"], ["series", "Финал сериала"]].map(([key, text]) => (
@@ -463,7 +493,10 @@ function EpisodeSheet({ title, initial, sessions, known, withOutcome = false, on
   );
 }
 
-function SeasonSheet({ entry, known, episodes, onSave, onClose, onDelete, onAddEpisodes }) {
+function range(from, to) { const out = []; for (let episode = from; episode <= to && episode <= 999; episode += 1) out.push(episode); return out; }
+function episodesLine(list) { const set = [...new Set(list)].sort((a, b) => a - b); return set.length === 1 ? `${set[0]} серия` : `серии ${episodeRanges(set)}`; }
+
+function SeasonSheet({ entry, known, episodes, own = [], onOpenSession, onSave, onClose, onDelete, onAddEpisodes }) {
   const [season, setSeason] = useState(entry.seasonNumber);
   const [startedAt, setStartedAt] = useState(dayOf(entry.startedAt));
   const [finishedAt, setFinishedAt] = useState(dayOf(entry.finishedAt));
@@ -489,7 +522,14 @@ function SeasonSheet({ entry, known, episodes, onSave, onClose, onDelete, onAddE
         </div>
         {state === "done" && <div className="field"><span>Оценка сезона</span><Stars value={rating || 0} onChange={setRating} label="Оценка сезона" /></div>}
         <div className="field"><span>Серии</span>
-          <p className="hint">{episodes.length ? `Отмечено ${count(episodes.length, EPISODES)}: ${episodeRanges(episodes)}` : "Серии этого сезона не отмечены."} <button type="button" className="linkButton" onClick={onAddEpisodes}>Добавить серии</button></p>
+          {own.length > 0 && <div className="timeline" style={{ marginBottom: 8 }}>
+            {own.map((item) => <button type="button" key={item.id} className="tlRow" onClick={() => onOpenSession(item)}>
+              <span className="tlIcon"><Icon name="tv" size={16} stroke={2} /></span>
+              <span className="tlText"><strong>{episodesLine(range(item.episodeFrom, item.episodeTo))}</strong><small>{prettyDay(item.date, { year: true })}</small></span>
+              <span className="tlTrail"><Icon name="right" size={16} /></span>
+            </button>)}
+          </div>}
+          <p className="hint">{own.length ? "" : episodes.length ? `Отмечено ${count(episodes.length, EPISODES)}: ${episodeRanges(episodes)}. ` : "Серии этого сезона не отмечены. "}<button type="button" className="linkButton" onClick={onAddEpisodes}>Добавить серии</button></p>
         </div>
         <details className="field"><summary className="fieldLabel" style={{ cursor: "pointer" }}>Перенести в другой сезон</summary>
           <div style={{ marginTop: 10 }}><SeasonPills value={season} known={known} onChange={setSeason} /></div></details>

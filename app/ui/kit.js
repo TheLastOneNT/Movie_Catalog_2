@@ -264,9 +264,9 @@ export function DateField({ value, onChange, label = "Дата", max, min, place
 }
 
 // ---------- Season / episode pickers ----------
-export function SeasonPills({ value, known = [], onChange }) {
+export function SeasonPills({ value, known = [], onChange, max = 0 }) {
   const [extra, setExtra] = useState(0);
-  const top = Math.max(1, Number(value) || 1, ...known) + extra;
+  const top = Math.max(1, Number(value) || 1, max, ...known) + extra;
   return (
     <div className="numPills" role="radiogroup" aria-label="Сезон">
       {Array.from({ length: top }, (_, index) => index + 1).map((season) => (
@@ -279,10 +279,10 @@ export function SeasonPills({ value, known = [], onChange }) {
 }
 
 // Tap one episode, or the first and then the last for a range.
-export function EpisodeGrid({ from, to, seen = [], onChange }) {
+export function EpisodeGrid({ from, to, seen = [], onChange, total: known = null }) {
   const [anchor, setAnchor] = useState(null);
   const [more, setMore] = useState(0);
-  const base = Math.max(12, Math.ceil((Math.max(Number(to) || 1, ...seen, 0) + 1) / 6) * 6);
+  const base = known ? Math.max(known, Number(to) || 1, ...seen) : Math.max(12, Math.ceil((Math.max(Number(to) || 1, ...seen, 0) + 1) / 6) * 6);
   const total = Math.min(999, base + more);
   const lo = Number(from) || 1, hi = Number(to) || lo;
   const tap = (episode) => {
@@ -301,7 +301,7 @@ export function EpisodeGrid({ from, to, seen = [], onChange }) {
       </div>
       <div className="episodeHint">
         <span>{anchor != null ? "Теперь нажмите последнюю серию" : "Одна серия — одно касание, диапазон — первая и последняя"}</span>
-        <button type="button" className="linkButton" onClick={() => setMore((n) => n + 12)}>Ещё</button>
+        {!known && <button type="button" className="linkButton" onClick={() => setMore((n) => n + 12)}>Ещё</button>}
       </div>
     </div>
   );

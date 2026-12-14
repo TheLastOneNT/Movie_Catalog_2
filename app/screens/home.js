@@ -1,5 +1,6 @@
 "use client";
 
+import { advanceNext, useTmdbSeasons } from "@/lib/tmdb-seasons";
 import { useMemo, useState } from "react";
 import { pickerPool } from "@/lib/picker";
 import { CATEGORY, agoText, count, todayLocal, VIEWINGS, EPISODES, russianError, formatRating } from "@/lib/format";
@@ -50,7 +51,9 @@ function ContinueCard({ entry }) {
   const { openMovie, refresh } = useApp();
   const toast = useToast();
   const [busy, setBusy] = useState(false);
-  const { movie, next, lastActive } = entry;
+  const { movie, lastActive } = entry;
+  const tmdb = useTmdbSeasons(movie.id);
+  const next = advanceNext(entry.next, tmdb);
   const logNext = async () => {
     setBusy(true);
     try {
@@ -61,7 +64,6 @@ function ContinueCard({ entry }) {
       });
       const created = [...(data.sessions || [])].sort((a, b) => b.id - a.id)[0];
       await refresh();
-      window.dispatchEvent(new Event("viewings-changed"));
       toast(`${movie.title}: ${next.season} сезон, ${next.episode} серия`, {
         undo: async () => {
           if (created) await api(`/api/movies/${movie.id}/sessions/${created.id}`, "DELETE").catch(() => {});
