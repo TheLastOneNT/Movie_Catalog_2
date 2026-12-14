@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { matchesMovieQuery } from "@/lib/search";
+import { randomizeMovies } from "@/lib/catalog";
 import { matchesGenreFilter, normalizeGenreIds } from "@/lib/genre-groups";
 import { CATEGORY, CATEGORY_IDS, agoText, count, TITLES } from "@/lib/format";
 import { NON_FILTER_GENRES, genreName } from "@/lib/genres";
@@ -9,9 +10,11 @@ import { useApp } from "../ui/app-context";
 import { ChoiceSheet, Icon } from "../ui/kit";
 import { MovieRow, MovieTile } from "../ui/tiles";
 
-export const DEFAULT_FILTERS = { query: "", category: "all", status: "all", genre: "all", sort: "added", dir: "desc", view: "grid" };
+export const newSeed = () => Math.floor(Math.random() * 2_147_483_647) + 1;
+export const DEFAULT_FILTERS = { query: "", category: "all", status: "all", genre: "all", sort: "random", dir: "desc", view: "grid", seed: 1 };
 
 const SORTS = [
+  ["random", "Вперемешку", "Новый порядок при каждом заходе"],
   ["added", "Недавно добавленные", "Новые записи сверху"],
   ["recent", "Недавно смотрели", "По дате последнего просмотра"],
   ["rating", "По оценке", "Сначала лучшие"],
@@ -19,6 +22,15 @@ const SORTS = [
   ["oldest", "Давно не смотрели", "Что пора пересмотреть"],
   ["title", "По названию", "А–Я"],
 ];
+// What each direction means for each sort, in words.
+const DIRECTIONS = {
+  added: ["Сначала новые", "Сначала старые"],
+  recent: ["Сначала свежие", "Сначала давние"],
+  rating: ["Сначала лучшие", "Сначала низкие"],
+  year: ["Сначала новые", "Сначала старые"],
+  oldest: ["Сначала давние", "Сначала недавние"],
+  title: ["А → Я", "Я → А"],
+};
 const STATUSES = [["all", "Все"], ["watched", "Смотрели"], ["unwatched", "Не смотрели"]];
 
 export function genreOptions(movies, extra) {
@@ -28,7 +40,7 @@ export function genreOptions(movies, extra) {
     .sort((a, b) => a[1].localeCompare(b[1], "ru"));
 }
 
-function sortMovies(list, sort, dir) {
+function sortMovies(list, sort, dir, seed) {
   const sign = dir === "asc" ? -1 : 1;
   const byOrder = (a, b) => b.collectionOrder - a.collectionOrder;
   const nullsLast = (key) => (a, b) => {
@@ -40,6 +52,7 @@ function sortMovies(list, sort, dir) {
   };
   const sorted = [...list];
   switch (sort) {
+    case "random": return randomizeMovies(sorted, seed || 1);
     case "rating": return sorted.sort(nullsLast((movie) => movie.progress?.rating ?? null));
     case "year": return sorted.sort(nullsLast((movie) => movie.releaseYear ?? null));
     case "recent": return sorted.sort(nullsLast((movie) => movie.progress?.lastWatchedAt?.slice(0, 10) || null));
@@ -56,6 +69,8 @@ export default function LibraryScreen({ focusSearch }) {
   const searchRef = useRef(null);
   const set = (patch) => setFilters((current) => ({ ...current, ...patch }));
   useEffect(() => { if (focusSearch) searchRef.current?.focus(); }, [focusSearch]);
+  // "Вперемешку" deals a fresh order every time the library is opened.
+  useEffect(() => { setFilters((current) => (current.sort === "random" ? { ...current, seed: newSeed() } : current)); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const genres = useMemo(() => genreOptions(movies, genreExtra), [movies, genreExtra]);
   const categories = useMemo(() => CATEGORY_IDS.filter((id) => movies.some((movie) => movie.category === id)), [movies]);
@@ -63,7 +78,7 @@ export default function LibraryScreen({ focusSearch }) {
     (filters.category === "all" || movie.category === filters.category)
     && (filters.status === "all" || movie.progress?.status === filters.status)
     && matchesGenreFilter(movie.genreIds, filters.genre)
-    && matchesMovieQuery(movie, filters.query)), filters.sort, filters.dir), [movies, filters]);
+    && matchesMovieQuery(movie, filters.query)), filters.sort, filters.dir, filters.seed), [movies, filters]);
 
   const sortLabel = SORTS.find(([key]) => key === filters.sort)?.[1] || "Сортировка";
   const genreLabel = filters.genre === "all" ? "Жанр" : genres.find(([id]) => id === String(filters.genre))?.[1] || "Жанр";
@@ -98,7 +113,10 @@ export default function LibraryScreen({ focusSearch }) {
           <button type="button" className={`chip ${filters.status !== "all" ? "set" : ""}`} onClick={() => setSheet("status")}>{statusLabel}<Icon name="down" size={16} /></button>
           <button type="button" className={`chip ${filters.genre !== "all" ? "set" : ""}`} onClick={() => setSheet("genre")}>{genreLabel}<Icon name="down" size={16} /></button>
           <button type="button" className="chip" onClick={() => setSheet("sort")}><Icon name="sort" size={16} />{sortLabel}</button>
-          {filters.sort !== "title" && filters.sort !== "added" && <button type="button" className="chip" onClick={() => set({ dir: filters.dir === "desc" ? "asc" : "desc" })} aria-label="Обратный порядок">{filters.dir === "desc" ? "↓" : "↑"}</button>}
+          {filters.sort === "random"
+            ? <button type="button" className="chip" onClick={() => set({ seed: newSeed() })}><Icon name="shuffle" size={16} />Перемешать</button>
+            : DIRECTIONS[filters.sort] && <button type="button" className="chip" onClick={() => set({ dir: filters.dir === "desc" ? "asc" : "desc" })} aria-label="Обратный порядок">
+              <Icon name="sort" size={16} />{DIRECTIONS[filters.sort][filters.dir === "desc" ? 0 : 1]}</button>}
         </div>
       </div>
 
@@ -114,7 +132,7 @@ export default function LibraryScreen({ focusSearch }) {
 
       {sheet === "status" && <ChoiceSheet title="Статус" value={filters.status} options={STATUSES} onChange={(value) => set({ status: value })} onClose={() => setSheet(null)} />}
       {sheet === "genre" && <ChoiceSheet title="Жанр" value={String(filters.genre)} options={[["all", "Все жанры"], ...genres]} onChange={(value) => set({ genre: value })} onClose={() => setSheet(null)} />}
-      {sheet === "sort" && <ChoiceSheet title="Сортировка" value={filters.sort} options={SORTS} onChange={(value) => set({ sort: value, dir: "desc" })} onClose={() => setSheet(null)} />}
+      {sheet === "sort" && <ChoiceSheet title="Сортировка" value={filters.sort} options={SORTS} onChange={(value) => set({ sort: value, dir: "desc", seed: value === "random" ? newSeed() : filters.seed })} onClose={() => setSheet(null)} />}
     </main>
   );
 }

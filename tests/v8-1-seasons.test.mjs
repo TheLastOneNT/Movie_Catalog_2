@@ -33,3 +33,11 @@ test("episodes inside a finished season show within its record", async () => {
   assert.match(diary, /folded/);
   assert.doesNotMatch(diary, /Лучшее за период/);
 });
+
+test("library: random order reshuffles on every visit, every sort can be reversed", async () => {
+  const library = await read("app/screens/library.js");
+  assert.match(library, /sort: "random"/);
+  assert.match(library, /randomizeMovies\(sorted, seed/);
+  assert.match(library, /seed: newSeed\(\)/);
+  for (const sort of ["added", "recent", "rating", "year", "oldest", "title"]) assert.match(library, new RegExp(`${sort}: \\[`));
+});
