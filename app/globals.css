@@ -531,4 +531,4 @@ input[type="search"]::-webkit-search-cancel-button, input[type="search"]::-webki
 .statRow > button:active { background: var(--surface-2); }
 .statRow > button.alert strong { color: var(--live); }
 .tileStat small { font-size: 12px; color: var(--muted); opacity: 0.85; }
-.appIcon { width: 84px; height: 84px; border-radius: 22px; box-shadow: 0 14px 40px rgba(106, 85, 245, 0.45); }
+.appIcon { width: 84px; height: 84px; border-radius: 22px; border: 1px solid rgba(255, 255, 255, 0.1); box-shadow: 0 14px 40px rgba(106, 85, 245, 0.35); }

@@ -10,7 +10,7 @@ test("iPhone standalone layout respects safe areas", () => {
 });
 
 test("the PWA uses the padded application icon", () => {
-  assert.match(layout, /apple:.*"\/apple-icon-v3\.png"/);
-  assert.match(manifest, /src:\s*"\/icon-v3-512\.png"/);
+  assert.match(layout, /apple:.*"\/apple-icon-v4\.png"/);
+  assert.match(manifest, /src:\s*"\/icon-v4-512\.png"/);
 });
 
