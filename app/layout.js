@@ -14,7 +14,7 @@ export const metadata = {
     follow: false,
   },
   icons: {
-    icon: [{ url: "/favicon-v4.png", type: "image/png", sizes: "64x64" }, { url: "/icon-v4-192.png", type: "image/png", sizes: "192x192" }],
+    icon: [{ url: "/favicon-v5.png", type: "image/png", sizes: "64x64" }, { url: "/icon-v5-192.png", type: "image/png", sizes: "192x192" }],
     apple: [{ url: "/apple-touch-icon.png", sizes: "180x180" }],
   },
 };
