@@ -92,6 +92,7 @@ export default function DiaryScreen() {
   const [range, setRange] = useState({ from: `${today.slice(0, 4)}-01-01`, to: today });
   const [day, setDay] = useState(null);
   const [periodSheet, setPeriodSheet] = useState(false);
+  const [showAllBars, setShowAllBars] = useState(false);
   const [showAll, setShowAll] = useState(false);
   const listRef = useRef(null);
 
@@ -123,7 +124,7 @@ export default function DiaryScreen() {
     return movies.filter((movie) => movie.progress?.status === "watched" && !dated.has(movie.id)).length;
   }, [all, movies]);
 
-  const changeMode = (next) => { setMode(next); setDay(null); setShowAll(false); };
+  const changeMode = (next) => { setShowAllBars(false); setMode(next); setDay(null); setShowAll(false); };
   const shift = (step) => {
     setDay(null); setShowAll(false);
     if (mode === "month") setMonth((value) => shiftAnchor("month", value, step));
@@ -191,8 +192,20 @@ export default function DiaryScreen() {
         </div>
 
         {chart && chart.items.length > 0 && <section className="card" style={{ marginTop: 14 }}>
-          <h3>{chart.unit === "year" ? "По годам" : "По месяцам"}<small>нажмите на столбик</small></h3>
-          <div className="bars" style={{ gridTemplateColumns: `repeat(${chart.items.length}, minmax(0, 1fr))` }}>
+          <h3>{chart.unit === "year" ? "По годам" : "По месяцам"}<small>{chart.items.length > 12 ? "нажмите, чтобы открыть" : "нажмите на столбик"}</small></h3>
+          {chart.items.length > 12 ? (() => {
+            // Too many columns for a phone: a readable list, newest first, only periods with viewings.
+            const rows = chart.items.filter((item) => item.count).reverse();
+            const visible = showAllBars ? rows : rows.slice(0, 8);
+            return <div className="hbars">
+              {visible.map((item) => (
+                <button type="button" key={item.key} className="hbar tap" onClick={() => drill(item.key)} aria-label={`${item.key}: ${count(item.count, VIEWINGS)}`}>
+                  <span>{item.key.length === 4 ? item.key : `${MONTHS_SHORT[Number(item.key.slice(5, 7)) - 1]} ${item.key.slice(0, 4)}`}</span>
+                  <i style={{ width: `${(item.count / maxCount) * 100}%` }} /><b>{item.count}</b>
+                </button>))}
+              {rows.length > 8 && <button type="button" className="linkButton" style={{ justifySelf: "start" }} onClick={() => setShowAllBars((value) => !value)}>{showAllBars ? "Свернуть" : `Все ${chart.unit === "year" ? "годы" : "месяцы"} (${rows.length})`}</button>}
+            </div>;
+          })() : <div className="bars" style={{ gridTemplateColumns: `repeat(${chart.items.length}, minmax(0, 1fr))` }}>
             {chart.items.map((item) => (
               <button type="button" key={item.key} className={`bar ${item.count ? "" : "zero"}`} onClick={() => drill(item.key)} aria-label={`${item.key}: ${count(item.count, VIEWINGS)}`}>
                 <span className="barValue">{item.count || ""}</span>
@@ -200,7 +213,7 @@ export default function DiaryScreen() {
                 <span className="barLabel">{barLabel(item.key)}</span>
               </button>
             ))}
-          </div>
+          </div>}
         </section>}
 
         {!day && genreBars.length > 1 && <div className="cards">
