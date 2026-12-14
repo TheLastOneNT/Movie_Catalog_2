@@ -137,7 +137,7 @@ function DuplicatesSheet({ pairs, onDismiss, onClose }) {
 }
 
 export default function MoreScreen() {
-  const { movies, logout, missingThumbs, generateThumbs, offline } = useApp();
+  const { movies, logout, missingThumbs, generateThumbs, offline, setFilters, setTab } = useApp();
   const toast = useToast();
   const [sheet, setSheet] = useState(null);
   const [thumbs, setThumbs] = useState(null);
@@ -150,6 +150,8 @@ export default function MoreScreen() {
   };
   const watched = movies.filter((movie) => movie.progress?.status === "watched").length;
   const rated = movies.filter((movie) => movie.progress?.rating != null).length;
+  const unrated = movies.filter((movie) => movie.progress?.status === "watched" && movie.progress?.rating == null).length;
+  const toLibrary = (patch) => { setFilters((current) => ({ ...current, query: "", category: "all", status: "all", genre: "all", ...patch })); setTab("library"); };
 
   const exportBackup = async () => {
     try {
@@ -166,10 +168,12 @@ export default function MoreScreen() {
     <main className="screen narrow">
       <header className="screenHead"><div><h1>Ещё</h1></div></header>
       <div className="statRow">
-        <div><strong>{movies.length}</strong><span>в библиотеке</span></div>
-        <div><strong>{watched}</strong><span>смотрели</span></div>
-        <div><strong>{movies.length - watched}</strong><span>не смотрели</span></div>
-        <div><strong>{rated}</strong><span>с оценкой</span></div>
+        <button type="button" onClick={() => toLibrary({})}><strong>{movies.length}</strong><span>в библиотеке</span></button>
+        <button type="button" onClick={() => toLibrary({ status: "watched" })}><strong>{watched}</strong><span>смотрели</span></button>
+        <button type="button" onClick={() => toLibrary({ status: "unwatched" })}><strong>{movies.length - watched}</strong><span>не смотрели</span></button>
+        {unrated > 0
+          ? <button type="button" className="alert" onClick={() => toLibrary({ status: "unrated" })}><strong>{unrated}</strong><span>без оценки</span></button>
+          : <button type="button" onClick={() => toLibrary({ sort: "rating", dir: "desc" })}><strong>{rated}</strong><span>с оценкой</span></button>}
       </div>
 
       <h2 className="groupTitle">Данные</h2>
