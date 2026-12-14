@@ -34,7 +34,7 @@ function LockScreen({ mode, onUnlock }) {
   return (
     <main className="lock">
       <div className="lockCard">
-        <span className="appMark"><Icon name="film" size={34} /></span>
+        <img className="appIcon" src="/icon-v3-192.png" width="84" height="84" alt="" />
         {mode === "checking" ? <div className="loading"><span className="spinner" /></div> : <>
           <div><h1>Movie Catalog</h1><p style={{ marginTop: 6 }}>{mode === "setup" ? "Ключ доступа ещё не настроен на сервере." : "Семейная библиотека фильмов и сериалов"}</p></div>
           {mode !== "setup" && <form onSubmit={submit}>

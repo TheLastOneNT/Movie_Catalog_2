@@ -10,12 +10,12 @@ export default function manifest() {
     id: "/",
     display: "standalone",
     display_override: ["standalone", "minimal-ui"],
-    background_color: "#0b0b0d",
-    theme_color: "#0b0b0d",
+    background_color: "#0b0b10",
+    theme_color: "#0b0b10",
     icons: [
-      { src: "/icon-192.png", sizes: "192x192", type: "image/png", purpose: "any" },
-      { src: "/app-icon-v2.png", sizes: "512x512", type: "image/png", purpose: "any" },
-      { src: "/icon-maskable-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
+      { src: "/icon-v3-192.png", sizes: "192x192", type: "image/png", purpose: "any" },
+      { src: "/icon-v3-512.png", sizes: "512x512", type: "image/png", purpose: "any" },
+      { src: "/icon-v3-maskable.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
     ],
   };
 }

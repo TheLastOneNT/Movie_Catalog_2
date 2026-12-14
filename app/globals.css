@@ -187,7 +187,7 @@ h1, h2, h3, h4, p { margin: 0; }
 .sheetGrab { width: 38px; height: 5px; border-radius: 3px; background: var(--surface-3); margin: 8px auto 0; flex: none; }
 .sheetHead { display: flex; align-items: center; gap: 10px; padding: 10px 16px 8px; flex: none; min-width: 0; }
 .sheetHead h2 { flex: 1; min-width: 0; font-size: 19px; font-weight: 750; letter-spacing: -0.01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sheetBody { flex: 1; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; padding: 6px 16px calc(var(--safe-bottom) + 20px); -webkit-overflow-scrolling: touch; min-width: 0; }
+.sheetBody { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; padding: 6px 16px calc(var(--safe-bottom) + 20px); -webkit-overflow-scrolling: touch; min-width: 0; }
 .sheetFoot { flex: none; padding: 10px 16px calc(var(--safe-bottom) + 12px); border-top: 1px solid var(--line); background: var(--bg-raised); display: grid; gap: 8px; }
 .sheetStack { display: grid; gap: 18px; min-width: 0; }
 @media (min-width: 700px) {
@@ -531,3 +531,4 @@ input[type="search"]::-webkit-search-cancel-button, input[type="search"]::-webki
 .statRow > button:active { background: var(--surface-2); }
 .statRow > button.alert strong { color: var(--live); }
 .tileStat small { font-size: 12px; color: var(--muted); opacity: 0.85; }
+.appIcon { width: 84px; height: 84px; border-radius: 22px; box-shadow: 0 14px 40px rgba(106, 85, 245, 0.45); }
