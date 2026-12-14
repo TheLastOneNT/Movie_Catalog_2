@@ -184,10 +184,12 @@ export default function DiaryScreen() {
         </section>}
 
         <div className="tiles" style={{ marginTop: 14 }}>
-          <div className="tileStat main"><strong>{stats.total}</strong><span>{count(stats.total, VIEWINGS).split(" ").slice(1).join(" ")} — фильмы и досмотренные сериалы</span></div>
-          <div className="tileStat"><strong>{stats.films}</strong><span>{count(stats.films, ["фильм", "фильма", "фильмов"]).split(" ")[1]}</span></div>
-          <div className="tileStat"><strong>{stats.episodes}</strong><span>{count(stats.episodes, EPISODES).split(" ")[1]} сериалов</span></div>
-          <div className="tileStat"><strong>{stats.seasons}</strong><span>{count(stats.seasons, ["сезон закончен", "сезона закончено", "сезонов закончено"]).split(" ").slice(1).join(" ")}</span></div>
+          <div className="tileStat main"><strong>{stats.total}</strong><span>{count(stats.total, VIEWINGS).split(" ").slice(1).join(" ")} — фильмы, сериалы и мультфильмы</span></div>
+          <div className="tileStat"><strong>{stats.movies}</strong><span>{count(stats.movies, ["фильм", "фильма", "фильмов"]).split(" ")[1]}</span></div>
+          <div className="tileStat"><strong>{stats.seriesWatched}</strong><span>{count(stats.seriesWatched, ["сериал", "сериала", "сериалов"]).split(" ")[1]}</span>
+            {stats.episodes + stats.seasons > 0 && <small>{[stats.episodes && count(stats.episodes, EPISODES), stats.seasons && count(stats.seasons, ["сезон", "сезона", "сезонов"])].filter(Boolean).join(" · ")}</small>}</div>
+          <div className="tileStat"><strong>{stats.cartoons}</strong><span>{count(stats.cartoons, ["мультфильм", "мультфильма", "мультфильмов"]).split(" ")[1]}</span></div>
+          {stats.documentaries > 0 && <div className="tileStat"><strong>{stats.documentaries}</strong><span>документальных</span></div>}
           <div className="tileStat">{stats.averageRating == null ? <strong>—</strong> : <Rating value={stats.averageRating} size={22} />}<span>средняя оценка</span></div>
         </div>
 

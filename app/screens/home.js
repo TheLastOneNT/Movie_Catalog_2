@@ -198,7 +198,7 @@ export default function HomeScreen() {
             <span className="big">{yearStats.total}</span>
             <span className="text">
               <strong>{plainViewings(yearStats.total)} в {year} году</strong>
-              <small>{[yearStats.films && count(yearStats.films, ["фильм", "фильма", "фильмов"]), yearStats.series && count(yearStats.series, ["сериал досмотрен", "сериала досмотрено", "сериалов досмотрено"]), yearStats.episodes && count(yearStats.episodes, EPISODES), yearStats.averageRating != null && `средняя ★ ${formatRating(yearStats.averageRating)}`].filter(Boolean).join(" · ")}</small>
+              <small>{[yearStats.films && count(yearStats.films, ["фильм", "фильма", "фильмов"]), yearStats.seriesWatched && count(yearStats.seriesWatched, ["сериал", "сериала", "сериалов"]), yearStats.averageRating != null && `средняя ★ ${formatRating(yearStats.averageRating)}`].filter(Boolean).join(" · ")}</small>
             </span>
             <Icon name="right" size={20} />
           </button>

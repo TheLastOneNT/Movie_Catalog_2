@@ -31,7 +31,10 @@ const DIRECTIONS = {
   oldest: ["Сначала давние", "Сначала недавние"],
   title: ["А → Я", "Я → А"],
 };
-const STATUSES = [["all", "Все"], ["watched", "Смотрели"], ["unwatched", "Не смотрели"]];
+const STATUSES = [["all", "Все"], ["watched", "Смотрели"], ["unwatched", "Не смотрели"], ["unrated", "Смотрели, без оценки"]];
+const matchesStatus = (movie, status) => status === "all" ? true
+  : status === "unrated" ? movie.progress?.status === "watched" && movie.progress?.rating == null
+  : movie.progress?.status === status;
 
 export function genreOptions(movies, extra) {
   const counts = new Map();
@@ -76,7 +79,7 @@ export default function LibraryScreen({ focusSearch }) {
   const categories = useMemo(() => CATEGORY_IDS.filter((id) => movies.some((movie) => movie.category === id)), [movies]);
   const list = useMemo(() => sortMovies(movies.filter((movie) =>
     (filters.category === "all" || movie.category === filters.category)
-    && (filters.status === "all" || movie.progress?.status === filters.status)
+    && matchesStatus(movie, filters.status)
     && matchesGenreFilter(movie.genreIds, filters.genre)
     && matchesMovieQuery(movie, filters.query)), filters.sort, filters.dir, filters.seed), [movies, filters]);
 

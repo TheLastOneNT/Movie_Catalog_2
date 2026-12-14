@@ -41,3 +41,33 @@ test("library: random order reshuffles on every visit, every sort can be reverse
   assert.match(library, /seed: newSeed\(\)/);
   for (const sort of ["added", "recent", "rating", "year", "oldest", "title"]) assert.match(library, new RegExp(`${sort}: \\[`));
 });
+
+test("stats count a series once per period as soon as it was started", async () => {
+  const { buildViewings, summarize, buckets, periodBounds } = await import("../lib/viewing-stats.js");
+  const moviesById = new Map([
+    [1, { id: 1, title: "Фильм", category: "movies" }],
+    [2, { id: 2, title: "Мульт", category: "cartoons" }],
+    [3, { id: 3, title: "Брошенный сериал", category: "series" }],
+    [4, { id: 4, title: "Досмотренный", category: "series" }],
+  ]);
+  const payload = {
+    films: [{ movieId: 1, watchedAt: "2026-03-01", rating: 4 }, { movieId: 2, watchedAt: "2026-04-01", rating: 5 }],
+    sessions: [{ id: 1, movieId: 3, date: "2026-05-01", season: 1, episodeFrom: 1, episodeTo: 2 }, { id: 2, movieId: 4, date: "2026-06-01", season: 1, episodeFrom: 1, episodeTo: 8 }],
+    seasons: [{ movieId: 4, seasonNumber: 1, startedAt: "2026-06-01", finishedAt: "2026-06-02", rating: 4 }],
+    series: [{ movieId: 4, startedAt: "2026-06-01", endedAt: "2026-06-02" }],
+  };
+  const stats = summarize(buildViewings(payload, moviesById));
+  assert.equal(stats.total, 4);
+  assert.equal(stats.movies, 1);
+  assert.equal(stats.cartoons, 1);
+  assert.equal(stats.seriesWatched, 2);
+  const chart = buckets(buildViewings(payload, moviesById), "year", periodBounds("year", { anchor: "2026" }));
+  assert.equal(chart.items.reduce((sum, item) => sum + item.count, 0), 4);
+});
+
+test("More: unrated titles can be found", async () => {
+  const more = await read("app/screens/more.js");
+  const library = await read("app/screens/library.js");
+  assert.match(more, /status: "unrated"/);
+  assert.match(library, /status === "unrated"/);
+});
