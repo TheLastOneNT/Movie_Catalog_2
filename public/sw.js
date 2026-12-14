@@ -2,7 +2,7 @@
 const CACHE_NAME = "movie-catalog-shell-v7";
 const POSTER_CACHE = "movie-catalog-thumbs-v1";
 const POSTER_LIMIT = 400;
-const SHELL = ["/", "/apple-icon-v4.png", "/icon-v4-192.png", "/favicon-v4.png", "/poster-placeholder.svg", "/offline.html"];
+const SHELL = ["/", "/apple-touch-icon.png", "/icon-v4-192.png", "/favicon-v4.png", "/poster-placeholder.svg", "/offline.html"];
 
 self.addEventListener("install", event => {
   event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.addAll(SHELL)).then(() => self.skipWaiting()));
