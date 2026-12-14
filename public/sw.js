@@ -1,8 +1,8 @@
 /* Cache only public application files, NEVER private family API data or posters from /api. */
-const CACHE_NAME = "movie-catalog-shell-v5";
+const CACHE_NAME = "movie-catalog-shell-v6";
 const POSTER_CACHE = "movie-catalog-thumbs-v1";
 const POSTER_LIMIT = 400;
-const SHELL = ["/", "/app-icon-v2.png", "/icon-192.png", "/film-reel.png", "/poster-placeholder.svg", "/offline.html"];
+const SHELL = ["/", "/apple-icon-v3.png", "/icon-v3-192.png", "/favicon-v3.png", "/poster-placeholder.svg", "/offline.html"];
 
 self.addEventListener("install", event => {
   event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.addAll(SHELL)).then(() => self.skipWaiting()));

@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { posterSrc } from "@/lib/posters";
 import { MONTHS, MONTHS_SHORT, WEEKDAYS, addDays, formatRating, isDay, prettyDay, relativeDay, todayLocal } from "@/lib/format";
 
@@ -146,7 +147,9 @@ export function Sheet({ title, onClose, children, footer, full = false, head, la
     setTimeout(() => { if (panel.current) panel.current.style.transition = ""; if (far) onClose?.(); }, far ? 180 : 220);
     drag.current = null;
   };
-  return (
+  // Rendered at the end of <body>: a sheet opened from inside another sheet must
+  // never be clipped by its parent (a transformed ancestor traps position: fixed).
+  const layer = (
     <div className="sheetLayer" role="presentation">
       <div className="sheetScrim" onClick={onClose} />
       <section ref={panel} className={`sheet ${full ? "full" : ""}`} role="dialog" aria-modal="true" aria-label={label || title}>
@@ -163,6 +166,7 @@ export function Sheet({ title, onClose, children, footer, full = false, head, la
       </section>
     </div>
   );
+  return typeof document === "undefined" ? layer : createPortal(layer, document.body);
 }
 
 // Simple chooser: a list of options in a sheet (used for filters, sort, category…).

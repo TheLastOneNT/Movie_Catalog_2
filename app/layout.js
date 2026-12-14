@@ -14,8 +14,8 @@ export const metadata = {
     follow: false,
   },
   icons: {
-    icon: "/film-reel.png",
-    apple: "/app-icon-v2.png",
+    icon: [{ url: "/favicon-v3.png", type: "image/png", sizes: "64x64" }, { url: "/icon-v3-192.png", type: "image/png", sizes: "192x192" }],
+    apple: [{ url: "/apple-icon-v3.png", sizes: "180x180" }],
   },
 };
 
@@ -23,7 +23,7 @@ export const viewport = {
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
-  themeColor: "#0b0b0d",
+  themeColor: "#0b0b10",
   colorScheme: "dark",
 };
 
