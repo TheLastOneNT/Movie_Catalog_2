@@ -166,9 +166,11 @@ export default function DiaryScreen() {
             {monthGrid(month).map((cell, index) => {
               if (!cell) return <span key={`pad${index}`} className="dCell pad" />;
               const items = byDay.get(cell) || [];
-              // The poster and the "С5 21–22" tag describe the same title: the series watched that day, if any.
+              // A film is a one-day event and wins the cell (owner rule); series run for days.
+              // Otherwise the poster and the "С5 21–22" tag describe the series watched that day.
+              const film = items.find((item) => item.kind === "film");
               const latestSession = items.filter((item) => item.kind === "session").sort((a, b) => (b.id || 0) - (a.id || 0))[0];
-              const first = latestSession || [...items].sort((a, b) => (KIND_RANK[a.kind] ?? 9) - (KIND_RANK[b.kind] ?? 9))[0];
+              const first = film || latestSession || [...items].sort((a, b) => (KIND_RANK[a.kind] ?? 9) - (KIND_RANK[b.kind] ?? 9))[0];
               const titles = new Set(items.map((item) => item.movieId)).size;
               const names = [...new Set(items.map((item) => item.movie.title))].join(", ");
               return <button type="button" key={cell} role="gridcell" disabled={!items.length} onClick={() => pickDay(cell)}
@@ -177,7 +179,7 @@ export default function DiaryScreen() {
                 {first && <img src={posterSrc(first.movie, "thumb")} alt="" loading="lazy" />}
                 <span className="dNum">{Number(cell.slice(8))}</span>
                 {titles > 1 && <span className="dCount">{titles}</span>}
-                {items.length > 0 && cellTag(items) && <span className="dTag">{cellTag(items)}</span>}
+                {!film && items.length > 0 && cellTag(items) && <span className="dTag">{cellTag(items)}</span>}
               </button>;
             })}
           </div>

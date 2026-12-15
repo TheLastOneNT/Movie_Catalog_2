@@ -124,3 +124,8 @@ test("stats list is oldest first and calendar cells name the episodes", async ()
   const items = [{ date: "2026-12-13", kind: "film" }, { date: "2026-12-01", kind: "film" }];
   assert.deepEqual(items.sort(byDateAsc).map((item) => item.date), ["2026-12-01", "2026-12-13"]);
 });
+
+test("calendar cell shows the film when a film and a series share a day", async () => {
+  const diary = await readFile(new URL("../app/screens/diary.js", import.meta.url), "utf8");
+  assert.match(diary, /const first = film \|\| latestSession/);
+});
